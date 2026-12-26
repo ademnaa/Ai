@@ -24,9 +24,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.MilitaryTech
-import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -59,15 +60,20 @@ import com.example.ui.components.BottomControlDock
 import com.example.ui.components.DailyGoalDialog
 import com.example.ui.components.ErrorCorrectorSheet
 import com.example.ui.components.MicPermissionRationaleDialog
+import com.example.ui.components.MiniAudioPlayerBar
 import com.example.ui.components.MushafPageView
+import com.example.ui.components.RealMushafViewer
 import com.example.ui.components.RecitationHeader
+import com.example.ui.components.ReviewReferencesSheet
 import com.example.ui.components.SurahCompletedBanner
 import com.example.ui.components.SurahOrnamentalBanner
 import com.example.ui.components.SurahPickerSheet
+import com.example.ui.components.TafsirBottomSheet
 import com.example.ui.components.WordHintDialog
-import com.example.ui.screens.AwardsScreen
-import com.example.ui.screens.ChallengesScreen
-import com.example.ui.screens.QuizScreen
+import com.example.ui.screens.AzkarScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.ProfileHubScreen
+import com.example.ui.screens.WorshipScreen
 
 @Composable
 fun RecitationScreen(
@@ -83,6 +89,8 @@ fun RecitationScreen(
     var showDailyGoalDialog by remember { mutableStateOf(false) }
     var showErrorCorrector by remember { mutableStateOf(false) }
     var showMicRationale by remember { mutableStateOf(false) }
+    var showReviewReferences by remember { mutableStateOf(false) }
+    var openDuaKhatmFlag by remember { mutableStateOf(false) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -121,6 +129,9 @@ fun RecitationScreen(
         }
     }
 
+    val isRealMushafActive = state.activeTab == AppTab.RECITATION &&
+        state.progress.viewMode == RecitationViewMode.REAL_MUSHAF
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -139,33 +150,41 @@ fun RecitationScreen(
                     selected = state.activeTab == AppTab.RECITATION,
                     onClick = { viewModel.selectTab(AppTab.RECITATION) },
                     icon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null) },
-                    label = { Text("المصحف") },
+                    label = { Text("المصحف", maxLines = 1) },
                     colors = navColors,
                     modifier = Modifier.testTag("tab_recitation")
                 )
                 NavigationBarItem(
-                    selected = state.activeTab == AppTab.QUIZ,
-                    onClick = { viewModel.selectTab(AppTab.QUIZ) },
-                    icon = { Icon(Icons.Rounded.Quiz, contentDescription = null) },
-                    label = { Text("الاختبارات") },
+                    selected = state.activeTab == AppTab.AZKAR,
+                    onClick = { viewModel.selectTab(AppTab.AZKAR) },
+                    icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                    label = { Text("الأذكار", maxLines = 1) },
                     colors = navColors,
-                    modifier = Modifier.testTag("tab_quiz")
+                    modifier = Modifier.testTag("tab_azkar")
                 )
                 NavigationBarItem(
-                    selected = state.activeTab == AppTab.CHALLENGES,
-                    onClick = { viewModel.selectTab(AppTab.CHALLENGES) },
-                    icon = { Icon(Icons.Rounded.MilitaryTech, contentDescription = null) },
-                    label = { Text("التحديات") },
+                    selected = state.activeTab == AppTab.WORSHIP,
+                    onClick = { viewModel.selectTab(AppTab.WORSHIP) },
+                    icon = { Icon(Icons.Rounded.Explore, contentDescription = null) },
+                    label = { Text("الصلاة", maxLines = 1) },
                     colors = navColors,
-                    modifier = Modifier.testTag("tab_challenges")
+                    modifier = Modifier.testTag("tab_worship")
                 )
                 NavigationBarItem(
-                    selected = state.activeTab == AppTab.AWARDS,
-                    onClick = { viewModel.selectTab(AppTab.AWARDS) },
-                    icon = { Icon(Icons.Rounded.EmojiEvents, contentDescription = null) },
-                    label = { Text("الإنجازات") },
+                    selected = state.activeTab == AppTab.LIBRARY,
+                    onClick = { viewModel.selectTab(AppTab.LIBRARY) },
+                    icon = { Icon(Icons.Rounded.LibraryBooks, contentDescription = null) },
+                    label = { Text("المكتبة", maxLines = 1) },
                     colors = navColors,
-                    modifier = Modifier.testTag("tab_awards")
+                    modifier = Modifier.testTag("tab_library")
+                )
+                NavigationBarItem(
+                    selected = state.activeTab == AppTab.PROFILE,
+                    onClick = { viewModel.selectTab(AppTab.PROFILE) },
+                    icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                    label = { Text("حسابي", maxLines = 1) },
+                    colors = navColors,
+                    modifier = Modifier.testTag("tab_profile")
                 )
             }
         }
@@ -179,189 +198,267 @@ fun RecitationScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 640.dp)
+                    .widthIn(max = 680.dp)
                     .statusBarsPadding()
             ) {
+                MiniAudioPlayerBar(
+                    audioState = state.audioState,
+                    onTogglePause = viewModel::toggleAudioPause,
+                    onStop = viewModel::stopAudio
+                )
+
+                Box(modifier = Modifier.weight(1f)) {
                 when (state.activeTab) {
                     AppTab.RECITATION -> {
-                        RecitationHeader(
-                            currentSurah = state.currentSurah,
-                            currentPage = state.currentMushafPage,
-                            progress = state.progress,
-                            mode = state.mode,
-                            unresolvedMistakes = state.unresolvedMistakeCount,
-                            isDarkTheme = isDarkTheme,
-                            onSelectSurahClick = { showSurahPicker = true },
-                            onDailyGoalClick = { showDailyGoalDialog = true },
-                            onToggleViewMode = viewModel::toggleViewMode,
-                            onOpenErrorCorrector = { showErrorCorrector = true },
-                            onToggleTheme = { viewModel.toggleDarkMode(isDarkTheme) },
-                            onModeChanged = viewModel::setMode
-                        )
+                        if (state.progress.viewMode == RecitationViewMode.REAL_MUSHAF) {
+                            RealMushafViewer(
+                                currentPage = state.currentMushafPage,
+                                currentSurah = state.currentSurah,
+                                bookmarkedPages = state.progress.bookmarkedPages,
+                                readPages = state.progress.readPages,
+                                isDarkTheme = isDarkTheme,
+                                onPageChanged = viewModel::onRealMushafPageChanged,
+                                onToggleBookmark = viewModel::toggleBookmarkPage,
+                                onTogglePageRead = viewModel::toggleReadPage,
+                                onOpenSurahPicker = { showSurahPicker = true },
+                                onSwitchToVoiceTracking = {
+                                    viewModel.setViewMode(RecitationViewMode.MUSHAF)
+                                },
+                                onSwitchToCards = {
+                                    viewModel.setViewMode(RecitationViewMode.CARDS)
+                                },
+                                onToggleTheme = { viewModel.toggleDarkMode(isDarkTheme) },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                            RecitationHeader(
+                                currentSurah = state.currentSurah,
+                                currentPage = state.currentMushafPage,
+                                progress = state.progress,
+                                mode = state.mode,
+                                unresolvedMistakes = state.unresolvedMistakeCount,
+                                isDarkTheme = isDarkTheme,
+                                onSelectSurahClick = { showSurahPicker = true },
+                                onDailyGoalClick = { showDailyGoalDialog = true },
+                                onToggleViewMode = viewModel::toggleViewMode,
+                                onOpenRealMushaf = {
+                                    viewModel.setViewMode(RecitationViewMode.REAL_MUSHAF)
+                                },
+                                onOpenErrorCorrector = { showErrorCorrector = true },
+                                onToggleTheme = { viewModel.toggleDarkMode(isDarkTheme) },
+                                onModeChanged = viewModel::setMode
+                            )
 
-                        when (state.loadState) {
-                            SurahLoadState.Loading -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-
-                            SurahLoadState.Error -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
-                                        .padding(24.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.error_loading_surah),
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Button(onClick = viewModel::retryLoadSurah) {
-                                            Text(stringResource(R.string.action_retry))
-                                        }
-                                    }
-                                }
-                            }
-
-                            SurahLoadState.Ready -> {
-                                if (state.progress.viewMode == RecitationViewMode.MUSHAF) {
-                                    LazyColumn(
+                            when (state.loadState) {
+                                SurahLoadState.Loading -> {
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .weight(1f),
-                                        contentPadding = PaddingValues(
-                                            start = 6.dp,
-                                            end = 6.dp,
-                                            top = 4.dp,
-                                            bottom = 148.dp
-                                        ),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        item(key = "mushaf_${state.currentMushafPage}") {
-                                            MushafPageView(
-                                                pageNumber = state.currentMushafPage,
-                                                ayahs = state.ayahs,
-                                                activeAyahIndex = state.activeAyahIndex,
-                                                mode = state.mode,
-                                                fontSizeSp = state.progress.fontSizeSp,
-                                                onPreviousPage = viewModel::previousMushafPage,
-                                                onNextPage = viewModel::nextMushafPage,
-                                                onAyahSelected = viewModel::selectAyah,
-                                                onWordClick = viewModel::onWordTapped
+                                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+
+                                SurahLoadState.Error -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .padding(24.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.error_loading_surah),
+                                                textAlign = TextAlign.Center
                                             )
-                                        }
-                                        item {
-                                            AnimatedVisibility(
-                                                visible = state.isSurahCompleted,
-                                                enter = fadeIn(),
-                                                exit = fadeOut()
-                                            ) {
-                                                SurahCompletedBanner(
-                                                    surahName = state.currentSurah.nameArabic,
-                                                    onReplaySurah = viewModel::replaySurah,
-                                                    onNextSurah = viewModel::nextMushafPage
-                                                )
+                                            Button(onClick = viewModel::retryLoadSurah) {
+                                                Text(stringResource(R.string.action_retry))
                                             }
                                         }
                                     }
-                                } else {
-                                    LazyColumn(
-                                        state = listState,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .weight(1f),
-                                        contentPadding = PaddingValues(
-                                            start = 16.dp,
-                                            end = 16.dp,
-                                            top = 6.dp,
-                                            bottom = 148.dp
-                                        ),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        item(key = "surah_banner") {
-                                            SurahOrnamentalBanner(
-                                                surah = state.currentSurah,
-                                                isOffline = true,
-                                                showBismillah = state.currentSurah.number != 1 &&
-                                                    state.currentSurah.number != 9
-                                            )
-                                        }
+                                }
 
-                                        itemsIndexed(
-                                            items = state.ayahs,
-                                            key = { _, ayah -> "${ayah.surahNumber}_${ayah.number}" }
-                                        ) { index, ayah ->
-                                            AyahCard(
-                                                ayah = ayah,
-                                                ayahIndex = index,
-                                                isActive = index == state.activeAyahIndex,
-                                                mode = state.mode,
-                                                fontSizeSp = state.progress.fontSizeSp,
-                                                onAyahClick = { viewModel.selectAyah(index) },
-                                                onWordClick = { wordIdx ->
-                                                    viewModel.onWordTapped(index, wordIdx)
+                                SurahLoadState.Ready -> {
+                                    if (state.progress.viewMode == RecitationViewMode.MUSHAF) {
+                                        LazyColumn(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f),
+                                            contentPadding = PaddingValues(
+                                                start = 6.dp,
+                                                end = 6.dp,
+                                                top = 4.dp,
+                                                bottom = 148.dp
+                                            ),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            item(key = "mushaf_${state.currentMushafPage}") {
+                                                MushafPageView(
+                                                    pageNumber = state.currentMushafPage,
+                                                    ayahs = state.ayahs,
+                                                    activeAyahIndex = state.activeAyahIndex,
+                                                    mode = state.mode,
+                                                    fontSizeSp = state.progress.fontSizeSp,
+                                                    onPreviousPage = viewModel::previousMushafPage,
+                                                    onNextPage = viewModel::nextMushafPage,
+                                                    onAyahSelected = viewModel::selectAyah,
+                                                    onWordClick = viewModel::onWordTapped
+                                                )
+                                            }
+                                            item {
+                                                androidx.compose.animation.AnimatedVisibility(
+                                                    visible = state.isSurahCompleted,
+                                                    enter = fadeIn(),
+                                                    exit = fadeOut()
+                                                ) {
+                                                    SurahCompletedBanner(
+                                                        surahName = state.currentSurah.nameArabic,
+                                                        onReplaySurah = viewModel::replaySurah,
+                                                        onNextSurah = viewModel::nextMushafPage
+                                                    )
                                                 }
-                                            )
-                                        }
-
-                                        item(key = "completion_banner") {
-                                            AnimatedVisibility(
-                                                visible = state.isSurahCompleted,
-                                                enter = fadeIn(),
-                                                exit = fadeOut()
-                                            ) {
-                                                SurahCompletedBanner(
-                                                    surahName = state.currentSurah.nameArabic,
-                                                    onReplaySurah = viewModel::replaySurah,
-                                                    onNextSurah = viewModel::nextSurah
-                                                )
                                             }
                                         }
-                                        item { Spacer(modifier = Modifier.height(12.dp)) }
+                                    } else {
+                                        LazyColumn(
+                                            state = listState,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f),
+                                            contentPadding = PaddingValues(
+                                                start = 16.dp,
+                                                end = 16.dp,
+                                                top = 6.dp,
+                                                bottom = 148.dp
+                                            ),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            item(key = "surah_banner") {
+                                                SurahOrnamentalBanner(
+                                                    surah = state.currentSurah,
+                                                    isOffline = true,
+                                                    showBismillah = state.currentSurah.number != 1 &&
+                                                        state.currentSurah.number != 9
+                                                )
+                                            }
+
+                                            itemsIndexed(
+                                                items = state.ayahs,
+                                                key = { _, ayah -> "${ayah.surahNumber}_${ayah.number}" }
+                                            ) { index, ayah ->
+                                                AyahCard(
+                                                    ayah = ayah,
+                                                    ayahIndex = index,
+                                                    isActive = index == state.activeAyahIndex,
+                                                    mode = state.mode,
+                                                    fontSizeSp = state.progress.fontSizeSp,
+                                                    onAyahClick = { viewModel.selectAyah(index) },
+                                                    onWordClick = { wordIdx ->
+                                                        viewModel.onWordTapped(index, wordIdx)
+                                                    }
+                                                )
+                                            }
+
+                                            item(key = "completion_banner") {
+                                                androidx.compose.animation.AnimatedVisibility(
+                                                    visible = state.isSurahCompleted,
+                                                    enter = fadeIn(),
+                                                    exit = fadeOut()
+                                                ) {
+                                                    SurahCompletedBanner(
+                                                        surahName = state.currentSurah.nameArabic,
+                                                        onReplaySurah = viewModel::replaySurah,
+                                                        onNextSurah = viewModel::nextSurah
+                                                    )
+                                                }
+                                            }
+                                            item { Spacer(modifier = Modifier.height(12.dp)) }
+                                        }
                                     }
                                 }
+                            }
                             }
                         }
                     }
 
-                    AppTab.QUIZ -> {
-                        QuizScreen(
+                    AppTab.AZKAR -> {
+                        AzkarScreen(
+                            openDuaKhatmInitially = openDuaKhatmFlag,
+                            onDuaKhatmOpened = { openDuaKhatmFlag = false }
+                        )
+                    }
+
+                    AppTab.WORSHIP -> {
+                        WorshipScreen(
+                            progress = state.progress,
+                            onlinePrayerTimes = state.onlinePrayerTimes,
+                            isRefreshingPrayers = state.isRefreshingPrayers,
+                            prayerSyncMessage = state.prayerSyncMessage,
+                            onRefreshOnlinePrayers = { lat, lng ->
+                                viewModel.refreshOnlinePrayerTimes(overrideLat = lat, overrideLng = lng)
+                            },
+                            onTogglePrayerDone = viewModel::togglePrayerDone,
+                            onSelectCity = viewModel::setSelectedCity,
+                            onSelectCalcMethod = viewModel::setPrayerCalcMethod,
+                            onTogglePrayerNotif = viewModel::setPrayerNotificationsEnabled,
+                            onUpdateMorningAzkar = viewModel::setMorningAzkarReminder,
+                            onUpdateEveningAzkar = viewModel::setEveningAzkarReminder,
+                            onUpdateWirdReminder = viewModel::setWirdReminder,
+                            onSendTestNotification = viewModel::sendTestNotification,
+                            onIncrementTasbih = viewModel::incrementTasbih,
+                            onResetTasbihCycle = viewModel::resetTasbihCycle,
+                            onSelectTasbihPreset = viewModel::setTasbihPreset,
+                            onSelectTasbihTarget = viewModel::setTasbihTarget
+                        )
+                    }
+
+                    AppTab.LIBRARY -> {
+                        LibraryScreen(
+                            progress = state.progress,
                             quiz = state.quiz,
                             currentSurahName = state.currentSurah.nameArabic,
-                            onSelectType = viewModel::setQuizType,
-                            onSelectScope = viewModel::setQuizScope,
-                            onStartQuiz = viewModel::startQuiz,
-                            onSelectOption = viewModel::selectQuizOption,
-                            onNextQuestion = viewModel::nextQuizQuestion,
-                            onExitQuiz = viewModel::exitQuiz
+                            onOpenDuaKhatm = {
+                                openDuaKhatmFlag = true
+                                viewModel.selectTab(AppTab.AZKAR)
+                            },
+                            onJumpToMushafPage = viewModel::jumpToMushafPageAndOpen,
+                            onToggleMemorizedJuz = viewModel::toggleMemorizedJuz,
+                            onStartNewKhatmah = viewModel::incrementKhatmahCount,
+                            onSelectReciter = viewModel::setSelectedReciter,
+                            onPlaySurahAudio = viewModel::playSurahAudio,
+                            onPlayRadioStation = viewModel::playRadioStation,
+                            onQuizSelectType = viewModel::setQuizType,
+                            onQuizSelectScope = viewModel::setQuizScope,
+                            onQuizStart = viewModel::startQuiz,
+                            onQuizSelectOption = viewModel::selectQuizOption,
+                            onQuizNextQuestion = viewModel::nextQuizQuestion,
+                            onQuizExit = viewModel::exitQuiz
                         )
                     }
 
-                    AppTab.CHALLENGES -> {
-                        ChallengesScreen(
+                    AppTab.PROFILE -> {
+                        ProfileHubScreen(
                             progress = state.progress,
-                            onClaimChallenge = viewModel::claimChallenge
+                            isDarkTheme = isDarkTheme,
+                            onToggleDarkMode = { viewModel.toggleDarkMode(isDarkTheme) },
+                            onSelectThemeColor = viewModel::setThemeColor,
+                            onClaimChallenge = viewModel::claimChallenge,
+                            onExportBackup = viewModel::exportBackupJson,
+                            onImportBackup = viewModel::importBackupJson
                         )
                     }
-
-                    AppTab.AWARDS -> {
-                        AwardsScreen(progress = state.progress)
-                    }
+                }
                 }
             }
 
-            if (state.activeTab == AppTab.RECITATION) {
+            if (state.activeTab == AppTab.RECITATION && !isRealMushafActive) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -377,7 +474,8 @@ fun RecitationScreen(
                         onMicClick = handleMicButtonClick,
                         onReplayAyah = viewModel::replayCurrentAyah,
                         onNextAyah = viewModel::nextAyah,
-                        onSelectSurah = { showSurahPicker = true }
+                        onSelectSurah = { showSurahPicker = true },
+                        onOpenReferences = { showReviewReferences = true }
                     )
                 }
             }
@@ -415,7 +513,44 @@ fun RecitationScreen(
             onResolveMistake = viewModel::resolveMistake,
             onClearResolved = viewModel::clearResolvedMistakes,
             onClearAll = viewModel::clearAllMistakes,
+            onListenMistakeAyah = { sNum, sName, aNum ->
+                viewModel.playAyahAudio(sNum, sName, aNum, repeatCount = 1)
+            },
+            onPracticeMistakeAyah = { sNum, aNum ->
+                viewModel.practiceMistakeAyah(sNum, aNum)
+            },
             onDismiss = { showErrorCorrector = false }
+        )
+    }
+
+    if (showReviewReferences) {
+        val activeAyahNum = state.ayahs.getOrNull(state.activeAyahIndex)?.number ?: 1
+        ReviewReferencesSheet(
+            surahName = state.currentSurah.nameArabic,
+            activeAyahNumber = activeAyahNum,
+            selectedReciterId = state.progress.selectedReciterId,
+            speechSensitivityLevel = state.progress.speechSensitivityLevel,
+            onSelectReciter = viewModel::setSelectedReciter,
+            onSelectSensitivity = viewModel::setSpeechSensitivity,
+            onPlayCurrentAyah = { repeats -> viewModel.playCurrentAyahAudio(repeats) },
+            onPlayFullSurah = {
+                viewModel.playSurahAudio(state.currentSurah.number, state.currentSurah.nameArabic)
+            },
+            onOpenTafsir = viewModel::loadTafsirForCurrentAyah,
+            onDismiss = { showReviewReferences = false }
+        )
+    }
+
+    state.tafsirSheet?.let { tafsir ->
+        TafsirBottomSheet(
+            state = tafsir,
+            onPlayAyah = { sNum, sName, aNum ->
+                viewModel.playAyahAudio(sNum, sName, aNum, repeatCount = 1)
+            },
+            onRetry = {
+                viewModel.loadTafsirForAyah(tafsir.surahNumber, tafsir.surahName, tafsir.ayahNumber, tafsir.ayahText)
+            },
+            onDismiss = viewModel::dismissTafsir
         )
     }
 

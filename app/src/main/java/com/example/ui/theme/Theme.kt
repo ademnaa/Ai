@@ -2,6 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -9,61 +10,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-
-private val LightColorScheme = lightColorScheme(
-    primary = EmeraldPrimaryLight,
-    onPrimary = OnEmeraldLight,
-    primaryContainer = EmeraldContainerLight,
-    onPrimaryContainer = OnEmeraldContainerLight,
-    secondary = GoldSecondaryLight,
-    onSecondary = OnGoldLight,
-    secondaryContainer = GoldContainerLight,
-    onSecondaryContainer = OnGoldContainerLight,
-    tertiary = TerracottaTertiaryLight,
-    onTertiary = OnTerracottaLight,
-    tertiaryContainer = TerracottaContainerLight,
-    onTertiaryContainer = OnTerracottaContainerLight,
-    background = IvoryBackgroundLight,
-    onBackground = InkOnSurfaceLight,
-    surface = IvoryBackgroundLight,
-    onSurface = InkOnSurfaceLight,
-    surfaceContainerLow = ParchmentCardLight,
-    surfaceContainer = WarmSurfaceVariantLight,
-    surfaceVariant = WarmSurfaceVariantLight,
-    onSurfaceVariant = MutedInkLight,
-    outlineVariant = HairlineBorderLight,
-    outline = HairlineBorderLight
-)
-
-private val DarkColorScheme = darkColorScheme(
-    primary = EmeraldPrimaryDark,
-    onPrimary = OnEmeraldDark,
-    primaryContainer = EmeraldContainerDark,
-    onPrimaryContainer = OnEmeraldContainerDark,
-    secondary = GoldSecondaryDark,
-    onSecondary = OnGoldDark,
-    secondaryContainer = GoldContainerDark,
-    onSecondaryContainer = OnGoldContainerDark,
-    tertiary = TerracottaTertiaryDark,
-    onTertiary = OnTerracottaDark,
-    tertiaryContainer = TerracottaContainerDark,
-    onTertiaryContainer = OnTerracottaContainerDark,
-    background = ObsidianBackgroundDark,
-    onBackground = MoonlightInkDark,
-    surface = ObsidianBackgroundDark,
-    onSurface = MoonlightInkDark,
-    surfaceContainerLow = EveningCardDark,
-    surfaceContainer = EveningSurfaceVariantDark,
-    surfaceVariant = EveningSurfaceVariantDark,
-    onSurfaceVariant = MutedMoonlightDark,
-    outlineVariant = HairlineBorderDark,
-    outline = HairlineBorderDark
-)
 
 @Immutable
 data class RecitationSemanticColors(
@@ -81,7 +35,7 @@ data class RecitationSemanticColors(
     val activeCardBorder: Color
 )
 
-private val LightSemanticColors = RecitationSemanticColors(
+private val DefaultSemanticColors = RecitationSemanticColors(
     matchedWord = EmeraldPrimaryLight,
     matchedBg = EmeraldContainerLight.copy(alpha = 0.42f),
     currentWordBg = GoldContainerLight.copy(alpha = 0.85f),
@@ -96,22 +50,7 @@ private val LightSemanticColors = RecitationSemanticColors(
     activeCardBorder = EmeraldPrimaryLight.copy(alpha = 0.45f)
 )
 
-private val DarkSemanticColors = RecitationSemanticColors(
-    matchedWord = EmeraldPrimaryDark,
-    matchedBg = EmeraldContainerDark.copy(alpha = 0.55f),
-    currentWordBg = GoldContainerDark.copy(alpha = 0.72f),
-    currentUnderline = GoldSecondaryDark,
-    missedWord = TerracottaTertiaryDark,
-    missedBg = TerracottaContainerDark.copy(alpha = 0.85f),
-    hintedWord = GoldSecondaryDark,
-    hintedBg = GoldContainerDark.copy(alpha = 0.85f),
-    hiddenPill = Color(0xFF222A2E),
-    hiddenPillBorder = Color(0xFF313C42),
-    cardBorder = HairlineBorderDark,
-    activeCardBorder = EmeraldPrimaryDark.copy(alpha = 0.55f)
-)
-
-val LocalRecitationColors = staticCompositionLocalOf { LightSemanticColors }
+val LocalRecitationColors = staticCompositionLocalOf { DefaultSemanticColors }
 
 val AppShapes = Shapes(
     small = RoundedCornerShape(10.dp),
@@ -120,13 +59,108 @@ val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+private fun buildLightColorScheme(p: ThemePalettePreset): ColorScheme {
+    val primaryContainer = lerp(Color.White, p.primaryLight, 0.16f)
+    val onPrimaryContainer = lerp(Color.Black, p.primaryLight, 0.48f)
+    val secondaryContainer = lerp(Color.White, p.secondaryLight, 0.18f)
+    val onSecondaryContainer = lerp(Color.Black, p.secondaryLight, 0.45f)
+    val onPrimary = if (p.primaryLight.luminance() > 0.48f) Color(0xFF141414) else Color.White
+    val onSecondary = if (p.secondaryLight.luminance() > 0.5f) Color(0xFF141414) else Color.White
+    val surfaceVariant = lerp(p.lightBgTint, p.primaryLight, 0.06f)
+    val outline = lerp(p.lightBgTint, Color(0xFF424242), 0.14f)
+
+    return lightColorScheme(
+        primary = p.primaryLight,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = p.secondaryLight,
+        onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = TerracottaTertiaryLight,
+        onTertiary = OnTerracottaLight,
+        tertiaryContainer = TerracottaContainerLight,
+        onTertiaryContainer = OnTerracottaContainerLight,
+        background = p.lightBgTint,
+        onBackground = InkOnSurfaceLight,
+        surface = p.lightBgTint,
+        onSurface = InkOnSurfaceLight,
+        surfaceContainerLow = Color.White,
+        surfaceContainer = surfaceVariant,
+        surfaceVariant = surfaceVariant,
+        onSurfaceVariant = MutedInkLight,
+        outlineVariant = outline,
+        outline = outline
+    )
+}
+
+private fun buildDarkColorScheme(p: ThemePalettePreset): ColorScheme {
+    val primaryContainer = lerp(p.darkBg, p.primaryDark, 0.24f)
+    val onPrimaryContainer = lerp(Color.White, p.primaryDark, 0.40f)
+    val secondaryContainer = lerp(p.darkBg, p.secondaryDark, 0.22f)
+    val onSecondaryContainer = lerp(Color.White, p.secondaryDark, 0.36f)
+    val onPrimary = if (p.primaryDark.luminance() > 0.45f) Color(0xFF0A1412) else Color.White
+    val onSecondary = if (p.secondaryDark.luminance() > 0.45f) Color(0xFF1C1406) else Color.White
+    val cardDark = lerp(p.darkBg, Color.White, 0.055f)
+    val variantDark = lerp(p.darkBg, p.primaryDark, 0.10f)
+    val borderDark = lerp(p.darkBg, Color.White, 0.14f)
+
+    return darkColorScheme(
+        primary = p.primaryDark,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = p.secondaryDark,
+        onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        tertiary = TerracottaTertiaryDark,
+        onTertiary = OnTerracottaDark,
+        tertiaryContainer = TerracottaContainerDark,
+        onTertiaryContainer = OnTerracottaContainerDark,
+        background = p.darkBg,
+        onBackground = MoonlightInkDark,
+        surface = p.darkBg,
+        onSurface = MoonlightInkDark,
+        surfaceContainerLow = cardDark,
+        surfaceContainer = variantDark,
+        surfaceVariant = variantDark,
+        onSurfaceVariant = MutedMoonlightDark,
+        outlineVariant = borderDark,
+        outline = borderDark
+    )
+}
+
 @Composable
 fun WaRattilTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    themeColorId: String = "emerald",
+    customThemeHue: Float = 168f,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-    val semanticColors = if (darkTheme) DarkSemanticColors else LightSemanticColors
+    val palette = remember(themeColorId, customThemeHue) {
+        ThemePalettes.resolve(themeColorId, customThemeHue)
+    }
+    val colorScheme = remember(palette, darkTheme) {
+        if (darkTheme) buildDarkColorScheme(palette) else buildLightColorScheme(palette)
+    }
+    val semanticColors = remember(colorScheme, darkTheme) {
+        RecitationSemanticColors(
+            matchedWord = colorScheme.primary,
+            matchedBg = colorScheme.primaryContainer.copy(alpha = if (darkTheme) 0.55f else 0.48f),
+            currentWordBg = colorScheme.secondaryContainer.copy(alpha = if (darkTheme) 0.72f else 0.85f),
+            currentUnderline = colorScheme.secondary,
+            missedWord = colorScheme.tertiary,
+            missedBg = colorScheme.tertiaryContainer.copy(alpha = 0.85f),
+            hintedWord = colorScheme.secondary,
+            hintedBg = colorScheme.secondaryContainer.copy(alpha = 0.85f),
+            hiddenPill = if (darkTheme) Color(0xFF222A2E) else Color(0xFFEAE3D5),
+            hiddenPillBorder = if (darkTheme) Color(0xFF313C42) else Color(0xFFD7CEBC),
+            cardBorder = colorScheme.outlineVariant,
+            activeCardBorder = colorScheme.primary.copy(alpha = 0.52f)
+        )
+    }
 
     CompositionLocalProvider(
         LocalLayoutDirection provides LayoutDirection.Rtl,

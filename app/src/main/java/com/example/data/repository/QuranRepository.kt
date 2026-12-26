@@ -52,6 +52,13 @@ class QuranRepository(
         map[surahNumber]?.verses?.firstOrNull()?.page ?: 1
     }
 
+    suspend fun getLeadSurahForPage(pageNumber: Int): SurahInfo = withContext(Dispatchers.IO) {
+        val safePage = pageNumber.coerceIn(1, 604)
+        ensureLoaded()
+        val leadSurahNum = cachedPageIndex?.get(safePage)?.firstOrNull()?.first ?: 1
+        SurahCatalog.findByNumber(leadSurahNum)
+    }
+
     suspend fun getMushafPage(pageNumber: Int): Result<List<Ayah>> = withContext(Dispatchers.IO) {
         runCatching {
             val safePage = pageNumber.coerceIn(1, 604)

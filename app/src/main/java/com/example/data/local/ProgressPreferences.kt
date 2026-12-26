@@ -10,9 +10,13 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.PrayerCalcMethod
 import com.example.data.model.RecitationViewMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -37,9 +41,38 @@ data class UserProgressData(
     val claimedChallengeIds: Set<String> = emptySet(),
     val lastSurahNumber: Int = 1,
     val lastMushafPage: Int = 1,
-    val viewMode: RecitationViewMode = RecitationViewMode.MUSHAF,
+    val viewMode: RecitationViewMode = RecitationViewMode.REAL_MUSHAF,
     val darkModeOverride: Boolean? = null,
-    val fontSizeSp: Float = 26f
+    val fontSizeSp: Float = 26f,
+    // New comprehensive Islamic app state
+    val bookmarkedPages: Set<Int> = emptySet(),
+    val readPages: Set<Int> = emptySet(),
+    val memorizedJuz: Set<Int> = emptySet(),
+    val khatmahCount: Int = 0,
+    val tasbihTotal: Int = 0,
+    val tasbihCycleCount: Int = 0,
+    val tasbihTarget: Int = 33,
+    val tasbihDhikrId: String = "subhanallah",
+    val prayersCompletedToday: Set<String> = emptySet(),
+    val selectedCityId: String = "dz_16",
+    val prayerCalcMethodId: String = PrayerCalcMethod.ALGERIA.id,
+    // Theme customization
+    val themeColorId: String = "emerald",
+    val customThemeHue: Float = 168f,
+    // Smart notifications
+    val prayerNotificationsEnabled: Boolean = true,
+    val morningAzkarEnabled: Boolean = true,
+    val morningAzkarHour: Int = 7,
+    val morningAzkarMinute: Int = 0,
+    val eveningAzkarEnabled: Boolean = true,
+    val eveningAzkarHour: Int = 18,
+    val eveningAzkarMinute: Int = 0,
+    val wirdReminderEnabled: Boolean = true,
+    val wirdReminderHour: Int = 20,
+    val wirdReminderMinute: Int = 30,
+    // Audio review & enhanced speech recognition
+    val selectedReciterId: String = "husary",
+    val speechSensitivityLevel: Int = 1 // 0 = balanced, 1 = tolerant (recommended), 2 = strict
 )
 
 class ProgressPreferences(private val context: Context) {
@@ -64,6 +97,32 @@ class ProgressPreferences(private val context: Context) {
         val DARK_MODE_SET = booleanPreferencesKey("dark_mode_set")
         val DARK_MODE_VALUE = booleanPreferencesKey("dark_mode_value")
         val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
+        val BOOKMARKED_PAGES = stringSetPreferencesKey("bookmarked_pages")
+        val READ_PAGES = stringSetPreferencesKey("read_pages")
+        val MEMORIZED_JUZ = stringSetPreferencesKey("memorized_juz")
+        val KHATMAH_COUNT = intPreferencesKey("khatmah_count")
+        val TASBIH_TOTAL = intPreferencesKey("tasbih_total")
+        val TASBIH_CYCLE = intPreferencesKey("tasbih_cycle")
+        val TASBIH_TARGET = intPreferencesKey("tasbih_target")
+        val TASBIH_DHIKR_ID = stringPreferencesKey("tasbih_dhikr_id")
+        val PRAYERS_DATE = stringPreferencesKey("prayers_date")
+        val PRAYERS_DONE = stringSetPreferencesKey("prayers_done")
+        val SELECTED_CITY_ID = stringPreferencesKey("selected_city_id")
+        val PRAYER_CALC_METHOD = stringPreferencesKey("prayer_calc_method")
+        val THEME_COLOR_ID = stringPreferencesKey("theme_color_id")
+        val CUSTOM_THEME_HUE = floatPreferencesKey("custom_theme_hue")
+        val PRAYER_NOTIF_ENABLED = booleanPreferencesKey("prayer_notif_enabled")
+        val MORNING_AZKAR_ENABLED = booleanPreferencesKey("morning_azkar_enabled")
+        val MORNING_AZKAR_HOUR = intPreferencesKey("morning_azkar_hour")
+        val MORNING_AZKAR_MIN = intPreferencesKey("morning_azkar_min")
+        val EVENING_AZKAR_ENABLED = booleanPreferencesKey("evening_azkar_enabled")
+        val EVENING_AZKAR_HOUR = intPreferencesKey("evening_azkar_hour")
+        val EVENING_AZKAR_MIN = intPreferencesKey("evening_azkar_min")
+        val WIRD_REMINDER_ENABLED = booleanPreferencesKey("wird_reminder_enabled")
+        val WIRD_REMINDER_HOUR = intPreferencesKey("wird_reminder_hour")
+        val WIRD_REMINDER_MIN = intPreferencesKey("wird_reminder_min")
+        val SELECTED_RECITER_ID = stringPreferencesKey("selected_reciter_id")
+        val SPEECH_SENSITIVITY = intPreferencesKey("speech_sensitivity")
     }
 
     val progressFlow: Flow<UserProgressData> = context.recitationDataStore.data.map { prefs ->
@@ -80,13 +139,14 @@ class ProgressPreferences(private val context: Context) {
         val activeStreak = if (isToday || isYesterday) prefs[Keys.STREAK_DAYS] ?: 0 else 0
         val modeName = prefs[Keys.VIEW_MODE]
         val viewMode = runCatching {
-            if (modeName != null) RecitationViewMode.valueOf(modeName) else RecitationViewMode.MUSHAF
-        }.getOrDefault(RecitationViewMode.MUSHAF)
+            if (modeName != null) RecitationViewMode.valueOf(modeName) else RecitationViewMode.REAL_MUSHAF
+        }.getOrDefault(RecitationViewMode.REAL_MUSHAF)
 
-        val completedSurahs = prefs[Keys.COMPLETED_SURAHS]
-            .orEmpty()
-            .mapNotNull { it.toIntOrNull() }
-            .toSet()
+        val prayersDoneToday = if (prefs[Keys.PRAYERS_DATE] == today) {
+            prefs[Keys.PRAYERS_DONE].orEmpty()
+        } else {
+            emptySet()
+        }
 
         UserProgressData(
             dailyAyahsRead = if (isToday) prefs[Keys.DAILY_AYAHS_READ] ?: 0 else 0,
@@ -99,13 +159,38 @@ class ProgressPreferences(private val context: Context) {
             perfectQuizzes = prefs[Keys.PERFECT_QUIZZES] ?: 0,
             quizQuestionsCorrect = prefs[Keys.QUIZ_CORRECT] ?: 0,
             mistakesFixed = prefs[Keys.MISTAKES_FIXED] ?: 0,
-            completedSurahs = completedSurahs,
+            completedSurahs = prefs[Keys.COMPLETED_SURAHS].toIntSet(),
             claimedChallengeIds = prefs[Keys.CLAIMED_CHALLENGES].orEmpty(),
             lastSurahNumber = prefs[Keys.LAST_SURAH] ?: 1,
             lastMushafPage = (prefs[Keys.LAST_PAGE] ?: 1).coerceIn(1, 604),
             viewMode = viewMode,
             darkModeOverride = darkOverride,
-            fontSizeSp = (prefs[Keys.FONT_SIZE_SP] ?: 26f).coerceIn(20f, 38f)
+            fontSizeSp = (prefs[Keys.FONT_SIZE_SP] ?: 26f).coerceIn(20f, 38f),
+            bookmarkedPages = prefs[Keys.BOOKMARKED_PAGES].toIntSet(),
+            readPages = prefs[Keys.READ_PAGES].toIntSet(),
+            memorizedJuz = prefs[Keys.MEMORIZED_JUZ].toIntSet(),
+            khatmahCount = prefs[Keys.KHATMAH_COUNT] ?: 0,
+            tasbihTotal = prefs[Keys.TASBIH_TOTAL] ?: 0,
+            tasbihCycleCount = prefs[Keys.TASBIH_CYCLE] ?: 0,
+            tasbihTarget = prefs[Keys.TASBIH_TARGET] ?: 33,
+            tasbihDhikrId = prefs[Keys.TASBIH_DHIKR_ID] ?: "subhanallah",
+            prayersCompletedToday = prayersDoneToday,
+            selectedCityId = prefs[Keys.SELECTED_CITY_ID] ?: "dz_16",
+            prayerCalcMethodId = prefs[Keys.PRAYER_CALC_METHOD] ?: PrayerCalcMethod.ALGERIA.id,
+            themeColorId = prefs[Keys.THEME_COLOR_ID] ?: "emerald",
+            customThemeHue = prefs[Keys.CUSTOM_THEME_HUE] ?: 168f,
+            prayerNotificationsEnabled = prefs[Keys.PRAYER_NOTIF_ENABLED] ?: true,
+            morningAzkarEnabled = prefs[Keys.MORNING_AZKAR_ENABLED] ?: true,
+            morningAzkarHour = prefs[Keys.MORNING_AZKAR_HOUR] ?: 7,
+            morningAzkarMinute = prefs[Keys.MORNING_AZKAR_MIN] ?: 0,
+            eveningAzkarEnabled = prefs[Keys.EVENING_AZKAR_ENABLED] ?: true,
+            eveningAzkarHour = prefs[Keys.EVENING_AZKAR_HOUR] ?: 18,
+            eveningAzkarMinute = prefs[Keys.EVENING_AZKAR_MIN] ?: 0,
+            wirdReminderEnabled = prefs[Keys.WIRD_REMINDER_ENABLED] ?: true,
+            wirdReminderHour = prefs[Keys.WIRD_REMINDER_HOUR] ?: 20,
+            wirdReminderMinute = prefs[Keys.WIRD_REMINDER_MIN] ?: 30,
+            selectedReciterId = prefs[Keys.SELECTED_RECITER_ID] ?: "husary",
+            speechSensitivityLevel = prefs[Keys.SPEECH_SENSITIVITY] ?: 1
         )
     }
 
@@ -171,6 +256,153 @@ class ProgressPreferences(private val context: Context) {
         }
     }
 
+    suspend fun toggleBookmarkPage(page: Int) {
+        val safe = page.coerceIn(1, 604).toString()
+        context.recitationDataStore.edit { prefs ->
+            val set = prefs[Keys.BOOKMARKED_PAGES].orEmpty().toMutableSet()
+            if (!set.add(safe)) set.remove(safe)
+            prefs[Keys.BOOKMARKED_PAGES] = set
+        }
+    }
+
+    suspend fun toggleReadPage(page: Int) {
+        val safe = page.coerceIn(1, 604).toString()
+        context.recitationDataStore.edit { prefs ->
+            val set = prefs[Keys.READ_PAGES].orEmpty().toMutableSet()
+            if (set.add(safe)) {
+                prefs[Keys.XP] = (prefs[Keys.XP] ?: 0) + 3
+                if (set.size >= 604) {
+                    prefs[Keys.KHATMAH_COUNT] = (prefs[Keys.KHATMAH_COUNT] ?: 0) + 1
+                    set.clear()
+                }
+            } else {
+                set.remove(safe)
+            }
+            prefs[Keys.READ_PAGES] = set
+        }
+    }
+
+    suspend fun toggleMemorizedJuz(juz: Int) {
+        val safe = juz.coerceIn(1, 30).toString()
+        context.recitationDataStore.edit { prefs ->
+            val set = prefs[Keys.MEMORIZED_JUZ].orEmpty().toMutableSet()
+            if (set.add(safe)) {
+                prefs[Keys.XP] = (prefs[Keys.XP] ?: 0) + 50
+            } else {
+                set.remove(safe)
+            }
+            prefs[Keys.MEMORIZED_JUZ] = set
+        }
+    }
+
+    suspend fun incrementKhatmahCount() {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.KHATMAH_COUNT] = (prefs[Keys.KHATMAH_COUNT] ?: 0) + 1
+            prefs[Keys.READ_PAGES] = emptySet()
+            prefs[Keys.XP] = (prefs[Keys.XP] ?: 0) + 150
+        }
+    }
+
+    suspend fun incrementTasbih() {
+        context.recitationDataStore.edit { prefs ->
+            val target = prefs[Keys.TASBIH_TARGET] ?: 33
+            val nextCycle = (prefs[Keys.TASBIH_CYCLE] ?: 0) + 1
+            prefs[Keys.TASBIH_CYCLE] = if (target > 0 && nextCycle > target) 1 else nextCycle
+            prefs[Keys.TASBIH_TOTAL] = (prefs[Keys.TASBIH_TOTAL] ?: 0) + 1
+        }
+    }
+
+    suspend fun resetTasbihCycle() {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.TASBIH_CYCLE] = 0
+        }
+    }
+
+    suspend fun setTasbihPreset(dhikrId: String) {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.TASBIH_DHIKR_ID] = dhikrId
+            prefs[Keys.TASBIH_CYCLE] = 0
+        }
+    }
+
+    suspend fun setTasbihTarget(target: Int) {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.TASBIH_TARGET] = target
+            prefs[Keys.TASBIH_CYCLE] = 0
+        }
+    }
+
+    suspend fun togglePrayerDone(prayerId: String) {
+        val today = currentDateKey()
+        context.recitationDataStore.edit { prefs ->
+            val existing = if (prefs[Keys.PRAYERS_DATE] == today) {
+                prefs[Keys.PRAYERS_DONE].orEmpty().toMutableSet()
+            } else {
+                mutableSetOf()
+            }
+            if (!existing.add(prayerId)) existing.remove(prayerId)
+            prefs[Keys.PRAYERS_DATE] = today
+            prefs[Keys.PRAYERS_DONE] = existing
+        }
+    }
+
+    suspend fun setSelectedCity(cityId: String) {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_CITY_ID] = cityId
+        }
+    }
+
+    suspend fun setPrayerCalcMethod(methodId: String) {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.PRAYER_CALC_METHOD] = methodId
+        }
+    }
+
+    suspend fun setThemeColor(themeColorId: String, customHue: Float? = null) {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.THEME_COLOR_ID] = themeColorId
+            if (customHue != null) {
+                prefs[Keys.CUSTOM_THEME_HUE] = ((customHue % 360f) + 360f) % 360f
+            }
+        }
+    }
+
+    suspend fun setPrayerNotificationsEnabled(enabled: Boolean) {
+        context.recitationDataStore.edit { it[Keys.PRAYER_NOTIF_ENABLED] = enabled }
+    }
+
+    suspend fun setMorningAzkarReminder(enabled: Boolean, hour: Int? = null, minute: Int? = null) {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.MORNING_AZKAR_ENABLED] = enabled
+            if (hour != null) prefs[Keys.MORNING_AZKAR_HOUR] = hour.coerceIn(0, 23)
+            if (minute != null) prefs[Keys.MORNING_AZKAR_MIN] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setEveningAzkarReminder(enabled: Boolean, hour: Int? = null, minute: Int? = null) {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.EVENING_AZKAR_ENABLED] = enabled
+            if (hour != null) prefs[Keys.EVENING_AZKAR_HOUR] = hour.coerceIn(0, 23)
+            if (minute != null) prefs[Keys.EVENING_AZKAR_MIN] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setWirdReminder(enabled: Boolean, hour: Int? = null, minute: Int? = null) {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.WIRD_REMINDER_ENABLED] = enabled
+            if (hour != null) prefs[Keys.WIRD_REMINDER_HOUR] = hour.coerceIn(0, 23)
+            if (minute != null) prefs[Keys.WIRD_REMINDER_MIN] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun setSelectedReciter(reciterId: String) {
+        context.recitationDataStore.edit { it[Keys.SELECTED_RECITER_ID] = reciterId }
+    }
+
+    suspend fun setSpeechSensitivity(level: Int) {
+        context.recitationDataStore.edit { it[Keys.SPEECH_SENSITIVITY] = level.coerceIn(0, 2) }
+    }
+
     suspend fun setDailyGoal(goal: Int) {
         context.recitationDataStore.edit { prefs ->
             prefs[Keys.DAILY_GOAL] = goal.coerceIn(5, 200)
@@ -206,6 +438,86 @@ class ProgressPreferences(private val context: Context) {
         context.recitationDataStore.edit { prefs ->
             prefs[Keys.FONT_SIZE_SP] = sizeSp.coerceIn(20f, 38f)
         }
+    }
+
+    suspend fun exportBackupJson(): String {
+        val data = progressFlow.first()
+        return JSONObject().apply {
+            put("app", "WaRattil")
+            put("version", 2)
+            put("exportedAt", System.currentTimeMillis())
+            put("dailyGoal", data.dailyGoal)
+            put("totalAyahsRead", data.totalAyahsRead)
+            put("bestStreak", data.bestStreak)
+            put("xp", data.xp)
+            put("quizzesCompleted", data.quizzesCompleted)
+            put("perfectQuizzes", data.perfectQuizzes)
+            put("quizQuestionsCorrect", data.quizQuestionsCorrect)
+            put("mistakesFixed", data.mistakesFixed)
+            put("lastSurahNumber", data.lastSurahNumber)
+            put("lastMushafPage", data.lastMushafPage)
+            put("khatmahCount", data.khatmahCount)
+            put("tasbihTotal", data.tasbihTotal)
+            put("completedSurahs", JSONArray(data.completedSurahs.sorted()))
+            put("claimedChallengeIds", JSONArray(data.claimedChallengeIds.sorted()))
+            put("bookmarkedPages", JSONArray(data.bookmarkedPages.sorted()))
+            put("readPages", JSONArray(data.readPages.sorted()))
+            put("memorizedJuz", JSONArray(data.memorizedJuz.sorted()))
+            put("selectedCityId", data.selectedCityId)
+            put("prayerCalcMethodId", data.prayerCalcMethodId)
+            put("themeColorId", data.themeColorId)
+            put("customThemeHue", data.customThemeHue.toDouble())
+            put("selectedReciterId", data.selectedReciterId)
+        }.toString(2)
+    }
+
+    suspend fun importBackupJson(jsonString: String): Result<Unit> = runCatching {
+        val root = JSONObject(jsonString)
+        require(root.optString("app") == "WaRattil") { "Invalid backup file" }
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.DAILY_GOAL] = root.optInt("dailyGoal", 20).coerceIn(5, 200)
+            prefs[Keys.TOTAL_AYAHS_READ] = root.optInt("totalAyahsRead", 0).coerceAtLeast(0)
+            prefs[Keys.BEST_STREAK] = root.optInt("bestStreak", 0).coerceAtLeast(0)
+            prefs[Keys.XP] = root.optInt("xp", 0).coerceAtLeast(0)
+            prefs[Keys.QUIZZES_COMPLETED] = root.optInt("quizzesCompleted", 0).coerceAtLeast(0)
+            prefs[Keys.PERFECT_QUIZZES] = root.optInt("perfectQuizzes", 0).coerceAtLeast(0)
+            prefs[Keys.QUIZ_CORRECT] = root.optInt("quizQuestionsCorrect", 0).coerceAtLeast(0)
+            prefs[Keys.MISTAKES_FIXED] = root.optInt("mistakesFixed", 0).coerceAtLeast(0)
+            prefs[Keys.LAST_SURAH] = root.optInt("lastSurahNumber", 1).coerceIn(1, 114)
+            prefs[Keys.LAST_PAGE] = root.optInt("lastMushafPage", 1).coerceIn(1, 604)
+            prefs[Keys.KHATMAH_COUNT] = root.optInt("khatmahCount", 0).coerceAtLeast(0)
+            prefs[Keys.TASBIH_TOTAL] = root.optInt("tasbihTotal", 0).coerceAtLeast(0)
+            prefs[Keys.COMPLETED_SURAHS] = root.optJSONArray("completedSurahs").toStringSet()
+            prefs[Keys.CLAIMED_CHALLENGES] = root.optJSONArray("claimedChallengeIds").toStringSet()
+            prefs[Keys.BOOKMARKED_PAGES] = root.optJSONArray("bookmarkedPages").toStringSet()
+            prefs[Keys.READ_PAGES] = root.optJSONArray("readPages").toStringSet()
+            prefs[Keys.MEMORIZED_JUZ] = root.optJSONArray("memorizedJuz").toStringSet()
+            root.optString("selectedCityId").takeIf { it.isNotBlank() }?.let {
+                prefs[Keys.SELECTED_CITY_ID] = it
+            }
+            root.optString("prayerCalcMethodId").takeIf { it.isNotBlank() }?.let {
+                prefs[Keys.PRAYER_CALC_METHOD] = it
+            }
+            root.optString("themeColorId").takeIf { it.isNotBlank() }?.let {
+                prefs[Keys.THEME_COLOR_ID] = it
+            }
+            if (root.has("customThemeHue")) {
+                prefs[Keys.CUSTOM_THEME_HUE] = root.optDouble("customThemeHue", 168.0).toFloat()
+            }
+            root.optString("selectedReciterId").takeIf { it.isNotBlank() }?.let {
+                prefs[Keys.SELECTED_RECITER_ID] = it
+            }
+        }
+    }
+
+    private fun Set<String>?.toIntSet(): Set<Int> =
+        this.orEmpty().mapNotNull { it.toIntOrNull() }.toSet()
+
+    private fun JSONArray?.toStringSet(): Set<String> {
+        if (this == null) return emptySet()
+        return (0 until length()).mapNotNull { idx ->
+            opt(idx)?.toString()?.takeIf { it.isNotBlank() }
+        }.toSet()
     }
 
     private fun currentDateKey(): String =

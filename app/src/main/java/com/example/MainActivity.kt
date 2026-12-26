@@ -38,7 +38,11 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
             }
 
-            WaRattilTheme(darkTheme = isDark) {
+            WaRattilTheme(
+                darkTheme = isDark,
+                themeColorId = state.progress.themeColorId,
+                customThemeHue = state.progress.customThemeHue
+            ) {
                 RecitationScreen(
                     viewModel = viewModel,
                     isDarkTheme = isDark

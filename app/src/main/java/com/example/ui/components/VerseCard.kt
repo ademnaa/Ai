@@ -424,9 +424,11 @@ private fun RecitationWordChip(
     }
 }
 
-fun Int.toArabicDigits(): String {
+fun Int.toArabicDigits(): String = toString().toArabicDigits()
+
+fun String.toArabicDigits(): String {
     val arabic = charArrayOf('٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩')
-    return toString().map { ch ->
+    return map { ch ->
         if (ch in '0'..'9') arabic[ch - '0'] else ch
     }.joinToString("")
 }

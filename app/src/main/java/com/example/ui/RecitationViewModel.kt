@@ -5,6 +5,10 @@ import android.speech.SpeechRecognizer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.audio.AudioPlaybackState
+import com.example.audio.QuranAudioPlayer
+import com.example.audio.QuranRadioStation
+import com.example.audio.RecitersCatalog
 import com.example.data.local.MistakeStore
 import com.example.data.local.ProgressPreferences
 import com.example.data.local.UserProgressData
@@ -19,8 +23,14 @@ import com.example.data.model.RecitationMode
 import com.example.data.model.RecitationViewMode
 import com.example.data.model.SurahCatalog
 import com.example.data.model.SurahInfo
+import com.example.data.model.PrayerCalcMethod
+import com.example.data.model.PrayerCitiesCatalog
 import com.example.data.model.WordState
+import com.example.data.network.IslamicOnlineService
+import com.example.data.network.OnlinePrayerResult
+import com.example.data.network.OnlineTafsirResult
 import com.example.data.repository.QuranRepository
+import com.example.notifications.ReminderScheduler
 import com.example.speech.ArabicNormalizer
 import com.example.speech.RecitationMatcher
 import com.example.speech.SpeechEvent
@@ -60,6 +70,16 @@ data class QuizSessionState(
     val currentQuestion: QuizQuestion? get() = questions.getOrNull(currentIndex)
 }
 
+data class TafsirSheetState(
+    val surahNumber: Int,
+    val surahName: String,
+    val ayahNumber: Int,
+    val ayahText: String,
+    val isLoading: Boolean = true,
+    val result: OnlineTafsirResult? = null,
+    val errorMessage: String? = null
+)
+
 data class RecitationUiState(
     val activeTab: AppTab = AppTab.RECITATION,
     val currentSurah: SurahInfo = SurahCatalog.findByNumber(1),
@@ -81,7 +101,13 @@ data class RecitationUiState(
     val cachedSurahNumbers: Set<Int> = SurahCatalog.bundledNumbers,
     val isUsingOfflineCopy: Boolean = true,
     val mistakes: List<RecitationMistake> = emptyList(),
-    val quiz: QuizSessionState = QuizSessionState()
+    val quiz: QuizSessionState = QuizSessionState(),
+    // Online prayer times, streaming audio, and Tafsir
+    val onlinePrayerTimes: OnlinePrayerResult? = null,
+    val isRefreshingPrayers: Boolean = false,
+    val prayerSyncMessage: String? = null,
+    val audioState: AudioPlaybackState = AudioPlaybackState.Idle,
+    val tafsirSheet: TafsirSheetState? = null
 ) {
     val unresolvedMistakeCount: Int get() = mistakes.count { !it.resolved }
 }
@@ -91,6 +117,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     private val repository = QuranRepository(application)
     private val preferences = ProgressPreferences(application)
     private val mistakeStore = MistakeStore(application)
+    private val onlineService = IslamicOnlineService(application)
+    private val audioPlayer = QuranAudioPlayer()
 
     private val _uiState = MutableStateFlow(RecitationUiState())
     val uiState: StateFlow<RecitationUiState> = _uiState.asStateFlow()
@@ -98,6 +126,7 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     private var utteranceAnchorCursor = WordCursor(0, 0)
     private var utteranceBaseAyahs: List<Ayah>? = null
     private val sessionCompletedAyahKeys = mutableSetOf<String>()
+    private var lastSyncedCityAndMethod: Pair<String, String>? = null
 
     private val speechManager = SpeechRecognitionManager(application) { event ->
         handleSpeechEvent(event)
@@ -105,8 +134,24 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
     init {
         viewModelScope.launch {
+            audioPlayer.state.collect { audio ->
+                _uiState.update { it.copy(audioState = audio) }
+            }
+        }
+        viewModelScope.launch {
             preferences.progressFlow.collect { progressData ->
+                speechManager.setSensitivity(progressData.speechSensitivityLevel)
                 _uiState.update { it.copy(progress = progressData) }
+                val key = progressData.selectedCityId to progressData.prayerCalcMethodId
+                if (lastSyncedCityAndMethod != key) {
+                    lastSyncedCityAndMethod = key
+                    val cached = onlineService.getCachedPrayerTimes(progressData.selectedCityId, progressData.prayerCalcMethodId)
+                    if (cached != null) {
+                        _uiState.update { it.copy(onlinePrayerTimes = cached) }
+                    }
+                    refreshOnlinePrayerTimes(silent = true)
+                    ReminderScheduler.syncAll(application, progressData)
+                }
             }
         }
         viewModelScope.launch {
@@ -115,7 +160,9 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch {
             val initialProgress = preferences.progressFlow.first()
-            if (initialProgress.viewMode == RecitationViewMode.MUSHAF) {
+            if (initialProgress.viewMode == RecitationViewMode.MUSHAF ||
+                initialProgress.viewMode == RecitationViewMode.REAL_MUSHAF
+            ) {
                 loadMushafPage(
                     pageNumber = initialProgress.lastMushafPage,
                     focusSurahNumber = initialProgress.lastSurahNumber
@@ -133,36 +180,100 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(activeTab = tab) }
     }
 
-    fun toggleViewMode() {
+    fun setViewMode(targetMode: RecitationViewMode) {
         val currentMode = _uiState.value.progress.viewMode
-        val nextMode = if (currentMode == RecitationViewMode.MUSHAF) {
-            RecitationViewMode.CARDS
-        } else {
-            RecitationViewMode.MUSHAF
-        }
+        if (currentMode == targetMode) return
         stopListening()
         viewModelScope.launch {
-            preferences.setViewMode(nextMode)
-            if (nextMode == RecitationViewMode.MUSHAF) {
-                val activeSurahNum = _uiState.value.currentSurah.number
-                val targetPage = _uiState.value.ayahs
-                    .firstOrNull { it.surahNumber == activeSurahNum }?.page
-                    ?: _uiState.value.ayahs.firstOrNull()?.page
-                    ?: repository.getFirstPageOfSurah(activeSurahNum)
-                loadMushafPage(targetPage, focusSurahNumber = activeSurahNum)
-            } else {
-                loadSurah(_uiState.value.currentSurah.number)
+            preferences.setViewMode(targetMode)
+            when (targetMode) {
+                RecitationViewMode.REAL_MUSHAF -> {
+                    val page = _uiState.value.currentMushafPage.coerceIn(1, 604)
+                    val leadSurah = repository.getLeadSurahForPage(page)
+                    preferences.setLastMushafPage(page)
+                    preferences.setLastSurah(leadSurah.number)
+                    _uiState.update {
+                        it.copy(currentMushafPage = page, currentSurah = leadSurah)
+                    }
+                }
+                RecitationViewMode.MUSHAF -> {
+                    val activeSurahNum = _uiState.value.currentSurah.number
+                    val targetPage = if (currentMode == RecitationViewMode.REAL_MUSHAF) {
+                        _uiState.value.currentMushafPage.coerceIn(1, 604)
+                    } else {
+                        _uiState.value.ayahs.firstOrNull { it.surahNumber == activeSurahNum }?.page
+                            ?: _uiState.value.ayahs.firstOrNull()?.page
+                            ?: repository.getFirstPageOfSurah(activeSurahNum)
+                    }
+                    loadMushafPage(
+                        pageNumber = targetPage,
+                        focusSurahNumber = if (currentMode == RecitationViewMode.REAL_MUSHAF) null else activeSurahNum
+                    )
+                }
+                RecitationViewMode.CARDS -> {
+                    loadSurah(_uiState.value.currentSurah.number)
+                }
+            }
+        }
+    }
+
+    fun toggleViewMode() {
+        val nextMode = when (_uiState.value.progress.viewMode) {
+            RecitationViewMode.REAL_MUSHAF -> RecitationViewMode.MUSHAF
+            RecitationViewMode.MUSHAF -> RecitationViewMode.CARDS
+            RecitationViewMode.CARDS -> RecitationViewMode.MUSHAF
+        }
+        setViewMode(nextMode)
+    }
+
+    fun onRealMushafPageChanged(page: Int) {
+        val safePage = page.coerceIn(1, 604)
+        if (_uiState.value.currentMushafPage == safePage) return
+        viewModelScope.launch {
+            val leadSurah = repository.getLeadSurahForPage(safePage)
+            preferences.setLastMushafPage(safePage)
+            preferences.setLastSurah(leadSurah.number)
+            _uiState.update {
+                it.copy(
+                    currentMushafPage = safePage,
+                    currentSurah = leadSurah
+                )
+            }
+        }
+    }
+
+    fun jumpToMushafPageAndOpen(page: Int) {
+        val safePage = page.coerceIn(1, 604)
+        stopListening()
+        viewModelScope.launch {
+            val leadSurah = repository.getLeadSurahForPage(safePage)
+            preferences.setViewMode(RecitationViewMode.REAL_MUSHAF)
+            preferences.setLastMushafPage(safePage)
+            preferences.setLastSurah(leadSurah.number)
+            _uiState.update {
+                it.copy(
+                    activeTab = AppTab.RECITATION,
+                    currentMushafPage = safePage,
+                    currentSurah = leadSurah
+                )
             }
         }
     }
 
     fun selectSurah(surahNumber: Int) {
         stopListening()
-        if (_uiState.value.progress.viewMode == RecitationViewMode.MUSHAF) {
+        val viewMode = _uiState.value.progress.viewMode
+        if (viewMode == RecitationViewMode.MUSHAF || viewMode == RecitationViewMode.REAL_MUSHAF) {
             viewModelScope.launch {
                 val page = repository.getFirstPageOfSurah(surahNumber)
+                val info = SurahCatalog.findByNumber(surahNumber)
                 preferences.setLastSurah(surahNumber)
-                loadMushafPage(page, focusSurahNumber = surahNumber)
+                preferences.setLastMushafPage(page)
+                if (viewMode == RecitationViewMode.REAL_MUSHAF) {
+                    _uiState.update { it.copy(currentSurah = info, currentMushafPage = page) }
+                } else {
+                    loadMushafPage(page, focusSurahNumber = surahNumber)
+                }
             }
         } else {
             loadSurah(surahNumber)
@@ -185,7 +296,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun retryLoadSurah() {
-        if (_uiState.value.progress.viewMode == RecitationViewMode.MUSHAF) {
+        val mode = _uiState.value.progress.viewMode
+        if (mode == RecitationViewMode.MUSHAF || mode == RecitationViewMode.REAL_MUSHAF) {
             loadMushafPage(
                 pageNumber = _uiState.value.currentMushafPage,
                 focusSurahNumber = _uiState.value.currentSurah.number
@@ -337,6 +449,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         if (_uiState.value.isSurahCompleted) {
             replaySurah()
         }
+        audioPlayer.stop()
+        speechManager.setSensitivity(_uiState.value.progress.speechSensitivityLevel)
         snapshotAnchorFromCurrentState()
         _uiState.update {
             it.copy(
@@ -640,6 +754,271 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    // Comprehensive Islamic Hub actions
+    fun toggleBookmarkPage(page: Int) {
+        viewModelScope.launch { preferences.toggleBookmarkPage(page) }
+    }
+
+    fun toggleReadPage(page: Int) {
+        viewModelScope.launch { preferences.toggleReadPage(page) }
+    }
+
+    fun toggleMemorizedJuz(juz: Int) {
+        viewModelScope.launch { preferences.toggleMemorizedJuz(juz) }
+    }
+
+    fun incrementKhatmahCount() {
+        viewModelScope.launch { preferences.incrementKhatmahCount() }
+    }
+
+    fun incrementTasbih() {
+        viewModelScope.launch { preferences.incrementTasbih() }
+    }
+
+    fun resetTasbihCycle() {
+        viewModelScope.launch { preferences.resetTasbihCycle() }
+    }
+
+    fun setTasbihPreset(dhikrId: String) {
+        viewModelScope.launch { preferences.setTasbihPreset(dhikrId) }
+    }
+
+    fun setTasbihTarget(target: Int) {
+        viewModelScope.launch { preferences.setTasbihTarget(target) }
+    }
+
+    fun togglePrayerDone(prayerId: String) {
+        viewModelScope.launch { preferences.togglePrayerDone(prayerId) }
+    }
+
+    fun setSelectedCity(cityId: String) {
+        viewModelScope.launch { preferences.setSelectedCity(cityId) }
+    }
+
+    fun setPrayerCalcMethod(methodId: String) {
+        viewModelScope.launch { preferences.setPrayerCalcMethod(methodId) }
+    }
+
+    fun exportBackupJson(onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            val json = preferences.exportBackupJson()
+            onReady(json)
+        }
+    }
+
+    fun importBackupJson(json: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val result = preferences.importBackupJson(json)
+            onResult(result.isSuccess)
+        }
+    }
+
+    // Live Online Prayer Times (Aladhan API with Algeria method 19 & offline cache)
+    fun refreshOnlinePrayerTimes(
+        overrideLat: Double? = null,
+        overrideLng: Double? = null,
+        silent: Boolean = false
+    ) {
+        val progress = _uiState.value.progress
+        val city = PrayerCitiesCatalog.findById(progress.selectedCityId)
+        val method = PrayerCalcMethod.fromId(progress.prayerCalcMethodId)
+        val lat = overrideLat ?: city.latitude
+        val lng = overrideLng ?: city.longitude
+        val key = if (overrideLat != null && overrideLng != null) "gps_current" else city.id
+
+        _uiState.update { it.copy(isRefreshingPrayers = true, prayerSyncMessage = if (silent) null else "جاري تحديث المواقيت من الإنترنت...") }
+        viewModelScope.launch {
+            onlineService.fetchPrayerTimes(lat, lng, method, key)
+                .onSuccess { result ->
+                    _uiState.update {
+                        it.copy(
+                            onlinePrayerTimes = result,
+                            isRefreshingPrayers = false,
+                            prayerSyncMessage = if (silent) null else "تم تحديث المواقيت بدقة عبر الإنترنت ✓"
+                        )
+                    }
+                    ReminderScheduler.syncAll(getApplication(), _uiState.value.progress)
+                }
+                .onFailure {
+                    _uiState.update {
+                        it.copy(
+                            isRefreshingPrayers = false,
+                            prayerSyncMessage = if (silent) null else "تعذّر الاتصال — يتم عرض الحساب الفلكي المحفوظ"
+                        )
+                    }
+                }
+        }
+    }
+
+    // Custom Theme Colors
+    fun setThemeColor(themeColorId: String, customHue: Float? = null) {
+        viewModelScope.launch {
+            preferences.setThemeColor(themeColorId, customHue)
+        }
+    }
+
+    // Smart Notifications & Reminders
+    fun setPrayerNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setPrayerNotificationsEnabled(enabled)
+            ReminderScheduler.syncAll(getApplication(), _uiState.value.progress.copy(prayerNotificationsEnabled = enabled))
+        }
+    }
+
+    fun setMorningAzkarReminder(enabled: Boolean, hour: Int? = null, minute: Int? = null) {
+        viewModelScope.launch {
+            preferences.setMorningAzkarReminder(enabled, hour, minute)
+            val updated = _uiState.value.progress.copy(
+                morningAzkarEnabled = enabled,
+                morningAzkarHour = hour ?: _uiState.value.progress.morningAzkarHour,
+                morningAzkarMinute = minute ?: _uiState.value.progress.morningAzkarMinute
+            )
+            ReminderScheduler.syncAll(getApplication(), updated)
+        }
+    }
+
+    fun setEveningAzkarReminder(enabled: Boolean, hour: Int? = null, minute: Int? = null) {
+        viewModelScope.launch {
+            preferences.setEveningAzkarReminder(enabled, hour, minute)
+            val updated = _uiState.value.progress.copy(
+                eveningAzkarEnabled = enabled,
+                eveningAzkarHour = hour ?: _uiState.value.progress.eveningAzkarHour,
+                eveningAzkarMinute = minute ?: _uiState.value.progress.eveningAzkarMinute
+            )
+            ReminderScheduler.syncAll(getApplication(), updated)
+        }
+    }
+
+    fun setWirdReminder(enabled: Boolean, hour: Int? = null, minute: Int? = null) {
+        viewModelScope.launch {
+            preferences.setWirdReminder(enabled, hour, minute)
+            val updated = _uiState.value.progress.copy(
+                wirdReminderEnabled = enabled,
+                wirdReminderHour = hour ?: _uiState.value.progress.wirdReminderHour,
+                wirdReminderMinute = minute ?: _uiState.value.progress.wirdReminderMinute
+            )
+            ReminderScheduler.syncAll(getApplication(), updated)
+        }
+    }
+
+    fun sendTestNotification() {
+        ReminderScheduler.sendTestNotification(getApplication())
+    }
+
+    // Audio Review References, Radio & Reciter
+    fun setSelectedReciter(reciterId: String) {
+        viewModelScope.launch { preferences.setSelectedReciter(reciterId) }
+    }
+
+    fun setSpeechSensitivity(level: Int) {
+        speechManager.setSensitivity(level)
+        viewModelScope.launch { preferences.setSpeechSensitivity(level) }
+    }
+
+    fun playCurrentAyahAudio(repeatCount: Int = 1) {
+        val state = _uiState.value
+        val ayah = state.ayahs.getOrNull(state.activeAyahIndex) ?: return
+        val reciter = RecitersCatalog.findById(state.progress.selectedReciterId)
+        val surahInfo = SurahCatalog.findByNumber(ayah.surahNumber)
+        if (state.isListening) stopListening()
+        audioPlayer.playAyah(reciter, surahInfo.number, surahInfo.nameArabic, ayah.number, repeatCount)
+    }
+
+    fun playAyahAudio(surahNumber: Int, surahName: String, ayahNumber: Int, repeatCount: Int = 1) {
+        val state = _uiState.value
+        val reciter = RecitersCatalog.findById(state.progress.selectedReciterId)
+        if (state.isListening) stopListening()
+        audioPlayer.playAyah(reciter, surahNumber, surahName, ayahNumber, repeatCount)
+    }
+
+    fun playSurahAudio(surahNumber: Int, surahName: String) {
+        val state = _uiState.value
+        val reciter = RecitersCatalog.findById(state.progress.selectedReciterId)
+        if (state.isListening) stopListening()
+        audioPlayer.playSurah(reciter, surahNumber, surahName)
+    }
+
+    fun playRadioStation(station: QuranRadioStation) {
+        if (_uiState.value.isListening) stopListening()
+        audioPlayer.playRadioStream(station.titleArabic, station.streamUrl)
+    }
+
+    fun toggleAudioPause() = audioPlayer.togglePauseResume()
+    fun stopAudio() = audioPlayer.stop()
+
+    // Jump directly from Error Corrector mistake to that exact Ayah for live re-recitation
+    fun practiceMistakeAyah(surahNumber: Int, ayahNumber: Int) {
+        stopListening()
+        audioPlayer.stop()
+        viewModelScope.launch {
+            preferences.setViewMode(RecitationViewMode.CARDS)
+            repository.getSurah(surahNumber).onSuccess { content ->
+                val targetIdx = content.ayahs.indexOfFirst { it.number == ayahNumber }.coerceAtLeast(0)
+                val firstPage = content.ayahs.getOrNull(targetIdx)?.page ?: 1
+                utteranceAnchorCursor = WordCursor(targetIdx, 0)
+                utteranceBaseAyahs = content.ayahs
+                _uiState.update {
+                    it.copy(
+                        activeTab = AppTab.RECITATION,
+                        currentSurah = content.info,
+                        currentMushafPage = firstPage,
+                        ayahs = content.ayahs,
+                        activeAyahIndex = targetIdx,
+                        activeWordIndex = 0,
+                        loadState = SurahLoadState.Ready,
+                        isSurahCompleted = false
+                    )
+                }
+            }
+        }
+    }
+
+    // Online Tafsir Al-Muyassar
+    fun loadTafsirForCurrentAyah() {
+        val state = _uiState.value
+        val ayah = state.ayahs.getOrNull(state.activeAyahIndex) ?: return
+        val surahInfo = SurahCatalog.findByNumber(ayah.surahNumber)
+        loadTafsirForAyah(surahInfo.number, surahInfo.nameArabic, ayah.number, ayah.text)
+    }
+
+    fun loadTafsirForAyah(surahNumber: Int, surahName: String, ayahNumber: Int, ayahText: String = "") {
+        _uiState.update {
+            it.copy(
+                tafsirSheet = TafsirSheetState(
+                    surahNumber = surahNumber,
+                    surahName = surahName,
+                    ayahNumber = ayahNumber,
+                    ayahText = ayahText,
+                    isLoading = true
+                )
+            )
+        }
+        viewModelScope.launch {
+            onlineService.fetchAyahTafsir(surahNumber, ayahNumber)
+                .onSuccess { res ->
+                    _uiState.update { state ->
+                        state.copy(
+                            tafsirSheet = state.tafsirSheet?.copy(isLoading = false, result = res, errorMessage = null)
+                        )
+                    }
+                }
+                .onFailure {
+                    _uiState.update { state ->
+                        state.copy(
+                            tafsirSheet = state.tafsirSheet?.copy(
+                                isLoading = false,
+                                errorMessage = "تعذّر جلب التفسير الآن. تأكد من اتصال الإنترنت ثم أعد المحاولة."
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun dismissTafsir() {
+        _uiState.update { it.copy(tafsirSheet = null) }
+    }
+
     private fun snapshotAnchorFromCurrentState() {
         val state = _uiState.value
         utteranceBaseAyahs = state.ayahs
@@ -916,5 +1295,6 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     override fun onCleared() {
         super.onCleared()
         speechManager.destroy()
+        audioPlayer.release()
     }
 }

@@ -68,6 +68,7 @@ fun RecitationHeader(
     onSelectSurahClick: () -> Unit,
     onDailyGoalClick: () -> Unit,
     onToggleViewMode: () -> Unit,
+    onOpenRealMushaf: () -> Unit,
     onOpenErrorCorrector: () -> Unit,
     onToggleTheme: () -> Unit,
     onModeChanged: (RecitationMode) -> Unit,
@@ -126,6 +127,18 @@ fun RecitationHeader(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
+                    onClick = onOpenRealMushaf,
+                    modifier = Modifier.testTag("open_real_mushaf_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                        contentDescription = "عرض صور المصحف الحقيقي",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                IconButton(
                     onClick = onToggleViewMode,
                     modifier = Modifier.testTag("view_mode_toggle_button")
                 ) {
@@ -138,7 +151,7 @@ fun RecitationHeader(
                         contentDescription = if (progress.viewMode == RecitationViewMode.MUSHAF) {
                             "التبديل إلى عرض البطاقات"
                         } else {
-                            "التبديل إلى شكل المصحف"
+                            "التبديل إلى التسميع على صفحة المصحف"
                         },
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp)

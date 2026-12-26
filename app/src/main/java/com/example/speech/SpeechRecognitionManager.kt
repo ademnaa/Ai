@@ -20,8 +20,11 @@ sealed interface SpeechEvent {
 }
 
 /**
- * Optimized continuous Arabic SpeechRecognizer wrapper (ar-SA) with top-5 hypotheses,
- * clean restart cadence, and reliable silence handling for seamless Quran recitation.
+ * Enhanced continuous Arabic SpeechRecognizer wrapper (ar-SA) with:
+ * - Up to 8 recognition hypotheses for much sharper Quranic verse matching
+ * - Longer, recitation-friendly silence tolerances so verses aren't cut off mid-breath
+ * - Smart auto-restart with recognizer recreation on stuck/busy states
+ * - Configurable sensitivity presets (0 = balanced, 1 = tolerant for Quran pauses, 2 = fast/strict)
  */
 class SpeechRecognitionManager(
     context: Context,
@@ -32,6 +35,7 @@ class SpeechRecognitionManager(
     private var recognizer: SpeechRecognizer? = null
     private var shouldKeepListening = false
     private var consecutiveErrors = 0
+    private var sensitivityLevel = 1
 
     private val restartRunnable = Runnable {
         if (shouldKeepListening) {
@@ -40,6 +44,10 @@ class SpeechRecognitionManager(
     }
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(appContext)
+
+    fun setSensitivity(level: Int) {
+        sensitivityLevel = level.coerceIn(0, 2)
+    }
 
     fun startListening() {
         mainHandler.post {
@@ -67,6 +75,13 @@ class SpeechRecognitionManager(
         }
     }
 
+    private fun recreateRecognizer() {
+        runCatching { recognizer?.destroy() }
+        recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
+            setRecognitionListener(listener)
+        }
+    }
+
     private fun startInternal() {
         if (!isAvailable()) {
             shouldKeepListening = false
@@ -75,31 +90,39 @@ class SpeechRecognitionManager(
         }
 
         if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
-                setRecognitionListener(listener)
-            }
+            recreateRecognizer()
+        }
+
+        val (completeSilence, possibleSilence, minLength) = when (sensitivityLevel) {
+            2 -> Triple(1900L, 1400L, 1000L) // Fast/strict
+            0 -> Triple(2600L, 1900L, 1400L) // Balanced
+            else -> Triple(3400L, 2400L, 1800L) // Tolerant for Madd & breath pauses
         }
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SA")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-SA")
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 8)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, completeSilence)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, possibleSilence)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, minLength)
         }
 
         runCatching {
             recognizer?.startListening(intent)
         }.onFailure {
-            shouldKeepListening = false
-            onEvent(SpeechEvent.Error(SpeechRecognizer.ERROR_CLIENT, isFatal = true))
+            recreateRecognizer()
+            runCatching { recognizer?.startListening(intent) }.onFailure {
+                shouldKeepListening = false
+                onEvent(SpeechEvent.Error(SpeechRecognizer.ERROR_CLIENT, isFatal = true))
+            }
         }
     }
 
-    private fun scheduleRestart(delayMs: Long = 160L) {
+    private fun scheduleRestart(delayMs: Long = 120L) {
         mainHandler.removeCallbacks(restartRunnable)
         if (shouldKeepListening) {
             mainHandler.postDelayed(restartRunnable, delayMs)
@@ -115,7 +138,7 @@ class SpeechRecognitionManager(
         override fun onBeginningOfSpeech() = Unit
 
         override fun onRmsChanged(rmsdB: Float) {
-            val normalized = min(1f, max(0f, (rmsdB + 2f) / 12f))
+            val normalized = min(1f, max(0f, (rmsdB + 2f) / 11f))
             onEvent(SpeechEvent.RmsChanged(normalized))
         }
 
@@ -128,33 +151,43 @@ class SpeechRecognitionManager(
                 error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
 
             val isFatal = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
-                error == SpeechRecognizer.ERROR_AUDIO ||
-                error == SpeechRecognizer.ERROR_NETWORK ||
+                error == SpeechRecognizer.ERROR_AUDIO
+
+            val isNetwork = error == SpeechRecognizer.ERROR_NETWORK ||
                 error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
 
             if (isSoftTimeout && shouldKeepListening) {
                 consecutiveErrors++
-                val delay = min(600L, 180L + (consecutiveErrors * 60L))
-                if (consecutiveErrors <= 15) {
+                val delay = min(500L, 120L + (consecutiveErrors * 40L))
+                if (consecutiveErrors <= 30) {
                     scheduleRestart(delay)
                     return
                 }
             }
 
-            if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && shouldKeepListening && consecutiveErrors < 5) {
+            if ((error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) &&
+                shouldKeepListening && consecutiveErrors < 6
+            ) {
                 consecutiveErrors++
-                runCatching { recognizer?.cancel() }
-                scheduleRestart(380L)
+                recreateRecognizer()
+                scheduleRestart(280L)
                 return
             }
 
-            if (isFatal || consecutiveErrors > 15) {
+            if (isNetwork && shouldKeepListening && consecutiveErrors < 3) {
+                consecutiveErrors++
+                onEvent(SpeechEvent.Error(error, isFatal = false))
+                scheduleRestart(900L)
+                return
+            }
+
+            if (isFatal || isNetwork || consecutiveErrors > 30) {
                 shouldKeepListening = false
             }
 
-            onEvent(SpeechEvent.Error(error, isFatal = isFatal || !shouldKeepListening))
+            onEvent(SpeechEvent.Error(error, isFatal = isFatal || isNetwork || !shouldKeepListening))
             if (shouldKeepListening) {
-                scheduleRestart(320L)
+                scheduleRestart(260L)
             }
         }
 
@@ -166,10 +199,11 @@ class SpeechRecognitionManager(
                 .orEmpty()
 
             if (list.isNotEmpty()) {
+                consecutiveErrors = 0
                 onEvent(SpeechEvent.FinalAlternatives(list))
             }
             if (shouldKeepListening) {
-                scheduleRestart(140L)
+                scheduleRestart(90L)
             }
         }
 

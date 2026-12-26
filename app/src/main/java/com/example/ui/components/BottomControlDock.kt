@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.SkipNext
@@ -65,6 +66,7 @@ fun BottomControlDock(
     onReplayAyah: () -> Unit,
     onNextAyah: () -> Unit,
     onSelectSurah: () -> Unit,
+    onOpenReferences: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -198,6 +200,17 @@ fun BottomControlDock(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        IconButton(
+                            onClick = onOpenReferences,
+                            modifier = Modifier.testTag("open_review_references_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Headphones,
+                                contentDescription = "مراجع المراجعة والاستماع والتفسير",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         IconButton(
                             onClick = onNextAyah,
                             modifier = Modifier.testTag("next_ayah_button")

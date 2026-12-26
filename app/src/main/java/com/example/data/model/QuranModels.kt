@@ -5,9 +5,10 @@ import com.squareup.moshi.JsonClass
 
 enum class AppTab {
     RECITATION,
-    QUIZ,
-    CHALLENGES,
-    AWARDS
+    AZKAR,
+    WORSHIP,
+    LIBRARY,
+    PROFILE
 }
 
 enum class RecitationMode {
@@ -16,6 +17,7 @@ enum class RecitationMode {
 }
 
 enum class RecitationViewMode {
+    REAL_MUSHAF,
     MUSHAF,
     CARDS
 }

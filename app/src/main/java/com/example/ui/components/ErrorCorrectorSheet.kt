@@ -20,7 +20,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Spellcheck
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +69,8 @@ fun ErrorCorrectorSheet(
     onResolveMistake: (String) -> Unit,
     onClearResolved: () -> Unit,
     onClearAll: () -> Unit,
+    onListenMistakeAyah: (Int, String, Int) -> Unit = { _, _, _ -> },
+    onPracticeMistakeAyah: (Int, Int) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -259,7 +263,14 @@ fun ErrorCorrectorSheet(
                     items(filtered, key = { it.id }) { mistake ->
                         MistakeCard(
                             mistake = mistake,
-                            onResolve = { onResolveMistake(mistake.id) }
+                            onResolve = { onResolveMistake(mistake.id) },
+                            onListen = {
+                                onListenMistakeAyah(mistake.surahNumber, mistake.surahName, mistake.ayahNumber)
+                            },
+                            onPractice = {
+                                onPracticeMistakeAyah(mistake.surahNumber, mistake.ayahNumber)
+                                onDismiss()
+                            }
                         )
                     }
                 }
@@ -271,7 +282,9 @@ fun ErrorCorrectorSheet(
 @Composable
 private fun MistakeCard(
     mistake: RecitationMistake,
-    onResolve: () -> Unit
+    onResolve: () -> Unit,
+    onListen: () -> Unit,
+    onPractice: () -> Unit
 ) {
     val categoryLabel = when (mistake.categoryEnum()) {
         ErrorCategory.SKIPPED -> "نسيان كلمة"
@@ -378,8 +391,25 @@ private fun MistakeCard(
             if (!mistake.resolved) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onListen) {
+                            Icon(
+                                imageVector = Icons.Rounded.Headphones,
+                                contentDescription = "الاستماع إلى الآية الصحيحة",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(onClick = onPractice) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "إعادة التسميع من هذه الآية",
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
                     Button(
                         onClick = onResolve,
                         modifier = Modifier.testTag("resolve_mistake_button")
