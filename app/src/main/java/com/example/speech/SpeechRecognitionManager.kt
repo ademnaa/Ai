@@ -14,14 +14,14 @@ import kotlin.math.min
 sealed interface SpeechEvent {
     data object Ready : SpeechEvent
     data class RmsChanged(val normalizedLevel: Float) : SpeechEvent
-    data class PartialText(val text: String) : SpeechEvent
-    data class FinalText(val text: String) : SpeechEvent
+    data class PartialAlternatives(val candidates: List<String>) : SpeechEvent
+    data class FinalAlternatives(val candidates: List<String>) : SpeechEvent
     data class Error(val errorCode: Int, val isFatal: Boolean) : SpeechEvent
 }
 
 /**
- * Lightweight wrapper around Android's built-in free SpeechRecognizer configured for Arabic (ar-SA)
- * with partial results enabled and gentle automatic session continuation for uninterrupted recitation.
+ * Enhanced free Android SpeechRecognizer wrapper configured for Arabic (ar-SA)
+ * requesting up to 5 alternative hypotheses so Quranic word matching picks the highest-accuracy match.
  */
 class SpeechRecognitionManager(
     context: Context,
@@ -85,9 +85,9 @@ class SpeechRecognitionManager(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SA")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-SA")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2600L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
         }
 
         runCatching {
@@ -98,7 +98,7 @@ class SpeechRecognitionManager(
         }
     }
 
-    private fun scheduleRestart(delayMs: Long = 260L) {
+    private fun scheduleRestart(delayMs: Long = 220L) {
         mainHandler.removeCallbacks(restartRunnable)
         if (shouldKeepListening) {
             mainHandler.postDelayed(restartRunnable, delayMs)
@@ -131,52 +131,52 @@ class SpeechRecognitionManager(
                 error == SpeechRecognizer.ERROR_NETWORK ||
                 error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
 
-            if (isSoftTimeout && shouldKeepListening && consecutiveErrors < 6) {
+            if (isSoftTimeout && shouldKeepListening && consecutiveErrors < 8) {
                 consecutiveErrors++
-                scheduleRestart(320L)
+                scheduleRestart(280L)
                 return
             }
 
-            if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && shouldKeepListening && consecutiveErrors < 3) {
+            if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && shouldKeepListening && consecutiveErrors < 4) {
                 consecutiveErrors++
-                scheduleRestart(450L)
+                scheduleRestart(420L)
                 return
             }
 
-            if (isFatal || consecutiveErrors >= 6) {
+            if (isFatal || consecutiveErrors >= 8) {
                 shouldKeepListening = false
             }
 
             onEvent(SpeechEvent.Error(error, isFatal = isFatal || !shouldKeepListening))
             if (shouldKeepListening) {
-                scheduleRestart(400L)
+                scheduleRestart(360L)
             }
         }
 
         override fun onResults(results: Bundle?) {
-            val best = results
+            val list = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
-                ?.trim()
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
                 .orEmpty()
 
-            if (best.isNotEmpty()) {
-                onEvent(SpeechEvent.FinalText(best))
+            if (list.isNotEmpty()) {
+                onEvent(SpeechEvent.FinalAlternatives(list))
             }
             if (shouldKeepListening) {
-                scheduleRestart(220L)
+                scheduleRestart(180L)
             }
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            val partial = partialResults
+            val list = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
-                ?.trim()
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
                 .orEmpty()
 
-            if (partial.isNotEmpty()) {
-                onEvent(SpeechEvent.PartialText(partial))
+            if (list.isNotEmpty()) {
+                onEvent(SpeechEvent.PartialAlternatives(list))
             }
         }
 

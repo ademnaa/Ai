@@ -1,7 +1,10 @@
 package com.example
 
+import com.example.data.local.UserProgressData
 import com.example.data.model.Ayah
 import com.example.data.model.AyahWord
+import com.example.data.model.ErrorCategory
+import com.example.data.model.GamificationCatalog
 import com.example.data.model.SurahCatalog
 import com.example.data.model.WordState
 import com.example.speech.ArabicNormalizer
@@ -96,6 +99,51 @@ class ArabicRecitationTest {
         assertEquals(114, SurahCatalog.allSurahs.size)
         assertEquals((1..114).toList(), SurahCatalog.allSurahs.map { it.number })
         assertEquals(6236, SurahCatalog.allSurahs.sumOf { it.verseCount })
+        assertEquals(114, SurahCatalog.bundledNumbers.size)
+    }
+
+    @Test
+    fun errorAnalyzer_detectsLetterSubstitutionAndMaddAndSkipped() {
+        val skipped = ArabicNormalizer.analyzeWordDifference("ٱلْعَٰلَمِينَ", "")
+        assertEquals(ErrorCategory.SKIPPED, skipped.category)
+
+        val letterErr = ArabicNormalizer.analyzeWordDifference("ٱلصِّرَٰطَ", "السراط")
+        assertEquals(ErrorCategory.LETTER_SUBSTITUTION, letterErr.category)
+
+        val maddErr = ArabicNormalizer.analyzeWordDifference("مَٰلِكِ", "ملك")
+        assertEquals(ErrorCategory.HARAKAH_OR_MADD, maddErr.category)
+
+        val tashkeel = ArabicNormalizer.extractDiacritics("ٱلرَّحْمَٰنِ")
+        assertTrue(tashkeel.hasShaddah)
+        assertTrue(tashkeel.hasMadd)
+    }
+
+    @Test
+    fun matcher_picksBestAlternativeHypothesis() {
+        val ayah = buildAyah(1, listOf("قُلْ", "هُوَ", "اللَّهُ", "أَحَدٌ"))
+        val best = RecitationMatcher.pickBestTranscript(
+            ayahs = listOf(ayah),
+            startCursor = WordCursor(0, 0),
+            candidates = listOf("كل هو الله واحد", "قل هو الله أحد"),
+            consumedOffset = 0
+        )
+        assertEquals("قل هو الله أحد", best)
+    }
+
+    @Test
+    fun gamification_unlocksBadgesAndLevelsFromRealStats() {
+        val progress = UserProgressData(
+            dailyAyahsRead = 5,
+            totalAyahsRead = 100,
+            bestStreak = 3,
+            xp = 520,
+            perfectQuizzes = 1,
+            mistakesFixed = 10,
+            completedSurahs = setOf(1, 112, 113, 114, 108)
+        )
+        val level = GamificationCatalog.resolveLevel(progress.xp)
+        assertEquals(4, level.level)
+        assertTrue(GamificationCatalog.buildBadges(progress).all { it.isUnlocked })
     }
 
     private fun buildAyah(number: Int, words: List<String>): Ayah {

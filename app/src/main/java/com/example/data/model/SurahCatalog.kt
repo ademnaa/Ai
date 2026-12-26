@@ -2,9 +2,7 @@ package com.example.data.model
 
 object SurahCatalog {
 
-    val bundledNumbers: Set<Int> = setOf(
-        1, 97, 102, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114
-    )
+    val bundledNumbers: Set<Int> = (1..114).toSet()
 
     val allSurahs: List<SurahInfo> = listOf(
         SurahInfo(1, "الفاتحة", 7, RevelationType.MECCAN, 1 in bundledNumbers),

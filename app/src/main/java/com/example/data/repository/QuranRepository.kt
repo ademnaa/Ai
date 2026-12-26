@@ -6,117 +6,251 @@ import com.example.data.model.AyahWord
 import com.example.data.model.BundledQuranRoot
 import com.example.data.model.BundledSurah
 import com.example.data.model.BundledVerse
+import com.example.data.model.QuizQuestion
+import com.example.data.model.QuizScope
+import com.example.data.model.QuizType
 import com.example.data.model.SurahCatalog
 import com.example.data.model.SurahContent
 import com.example.data.model.SurahInfo
 import com.example.data.model.WordState
-import com.example.data.remote.QuranApiService
 import com.example.speech.ArabicNormalizer
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
+import kotlin.random.Random
 
+/**
+ * 100% offline repository backed by the complete bundled Uthmani Quran asset
+ * (114 surahs, 6,236 verses, 604 Madani Mushaf pages).
+ */
 class QuranRepository(
     private val context: Context,
-    private val apiService: QuranApiService = QuranApiService.create(),
     private val moshi: Moshi = Moshi.Builder().build()
 ) {
     private val bundledAdapter by lazy { moshi.adapter(BundledQuranRoot::class.java) }
-    private val singleSurahAdapter by lazy { moshi.adapter(BundledSurah::class.java) }
-    private val cacheDir: File by lazy {
-        File(context.filesDir, "quran_cache").apply { mkdirs() }
-    }
 
     @Volatile
-    private var bundledMap: Map<Int, BundledSurah>? = null
+    private var cachedSurahs: Map<Int, BundledSurah>? = null
 
-    fun isSurahCachedOrBundled(surahNumber: Int): Boolean {
-        if (surahNumber in SurahCatalog.bundledNumbers) return true
-        return File(cacheDir, "surah_$surahNumber.json").exists()
-    }
+    @Volatile
+    private var cachedPageIndex: Map<Int, List<Pair<Int, BundledVerse>>>? = null
+
+    fun isSurahCachedOrBundled(surahNumber: Int): Boolean = surahNumber in 1..114
 
     suspend fun getSurah(surahNumber: Int): Result<SurahContent> = withContext(Dispatchers.IO) {
-        val info = SurahCatalog.findByNumber(surahNumber)
-
-        // 1. Try bundled offline asset first for instant startup
-        val bundled = loadBundledMap()[surahNumber]
-        if (bundled != null) {
-            return@withContext Result.success(buildSurahContent(info, bundled.verses, fromCache = true))
-        }
-
-        // 2. Try locally cached API response (only if complete)
-        val cacheFile = File(cacheDir, "surah_$surahNumber.json")
-        if (cacheFile.exists()) {
-            runCatching {
-                val cached = singleSurahAdapter.fromJson(cacheFile.readText())
-                if (cached != null && cached.verses.size >= info.verseCount) {
-                    return@withContext Result.success(
-                        buildSurahContent(info, cached.verses, fromCache = true)
-                    )
-                }
-            }
-        }
-
-        // 3. Fetch all Uthmani verses from Quran.com API v4 (handling pagination for long surahs)
         runCatching {
-            val collected = LinkedHashMap<Int, BundledVerse>()
-            var page = 1
-            val maxPages = 10
-
-            while (page <= maxPages) {
-                val response = apiService.getUthmaniVerses(
-                    chapterNumber = surahNumber,
-                    page = page,
-                    perPage = 50
-                )
-                if (response.verses.isEmpty()) break
-
-                response.verses.forEachIndexed { idx, apiVerse ->
-                    val num = apiVerse.verseKey.substringAfter(':').toIntOrNull()
-                        ?: ((page - 1) * 50 + idx + 1)
-                    collected[num] = BundledVerse(number = num, text = apiVerse.textUthmani.trim())
-                }
-
-                val pagination = response.pagination
-                val hasMorePages = when {
-                    pagination != null -> pagination.nextPage != null && page < pagination.totalPages
-                    else -> collected.size < info.verseCount && response.verses.size >= 50
-                }
-                if (!hasMorePages || collected.size >= info.verseCount) break
-                page++
-            }
-
-            val verses = collected.values.sortedBy { it.number }
-            if (verses.isEmpty()) {
-                throw IllegalStateException("Empty verses response")
-            }
-            val payload = BundledSurah(number = surahNumber, verses = verses)
-            cacheFile.writeText(singleSurahAdapter.toJson(payload))
-            buildSurahContent(info, verses, fromCache = false)
+            val info = SurahCatalog.findByNumber(surahNumber)
+            val map = ensureLoaded()
+            val bundled = map[info.number]
+                ?: throw IllegalStateException("Surah $surahNumber not found in offline asset")
+            buildSurahContent(info, bundled.verses)
         }
     }
 
-    private fun loadBundledMap(): Map<Int, BundledSurah> {
-        bundledMap?.let { return it }
-        val json = context.assets.open("quran_sample.json").bufferedReader().use { it.readText() }
+    suspend fun getFirstPageOfSurah(surahNumber: Int): Int = withContext(Dispatchers.IO) {
+        val map = ensureLoaded()
+        map[surahNumber]?.verses?.firstOrNull()?.page ?: 1
+    }
+
+    suspend fun getMushafPage(pageNumber: Int): Result<List<Ayah>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val safePage = pageNumber.coerceIn(1, 604)
+            ensureLoaded()
+            val entries = cachedPageIndex?.get(safePage).orEmpty()
+            var isFirstWordAssigned = false
+            entries.map { (surahNum, verse) ->
+                val rawTokens = tokenizeVerseText(verse.text)
+                val words = rawTokens.mapIndexed { wIdx, token ->
+                    val state = if (!isFirstWordAssigned && wIdx == 0) {
+                        isFirstWordAssigned = true
+                        WordState.CURRENT
+                    } else {
+                        WordState.PENDING
+                    }
+                    AyahWord(
+                        index = wIdx,
+                        text = token,
+                        normalizedForms = ArabicNormalizer.normalizeCandidates(token),
+                        state = state
+                    )
+                }
+                Ayah(
+                    surahNumber = surahNum,
+                    number = verse.number,
+                    text = verse.text,
+                    words = words,
+                    page = verse.page,
+                    juz = verse.juz
+                )
+            }
+        }
+    }
+
+    suspend fun generateQuizQuestions(
+        type: QuizType,
+        scope: QuizScope,
+        currentSurahNumber: Int,
+        count: Int = 5
+    ): List<QuizQuestion> = withContext(Dispatchers.IO) {
+        val map = ensureLoaded()
+        val poolSurahs = when (scope) {
+            QuizScope.ALL_QURAN -> (1..114).toList()
+            QuizScope.JUZ_AMMA -> (78..114).toList()
+            QuizScope.CURRENT_SURAH -> listOf(currentSurahNumber)
+        }
+
+        val effectivePool = if (type == QuizType.IDENTIFY_SURAH && poolSurahs.size < 4) {
+            (78..114).toList()
+        } else {
+            poolSurahs
+        }
+
+        val candidates = mutableListOf<Pair<Int, BundledVerse>>()
+        effectivePool.forEach { sNum ->
+            val verses = map[sNum]?.verses.orEmpty()
+            verses.forEach { v ->
+                if (tokenizeVerseText(v.text).size >= 3) {
+                    candidates.add(sNum to v)
+                }
+            }
+        }
+        if (candidates.isEmpty()) return@withContext emptyList()
+
+        val rng = Random(System.currentTimeMillis())
+        val selected = candidates.shuffled(rng).take(count * 3)
+        val questions = mutableListOf<QuizQuestion>()
+
+        for ((surahNum, verse) in selected) {
+            if (questions.size >= count) break
+            val info = SurahCatalog.findByNumber(surahNum)
+            val question = when (type) {
+                QuizType.COMPLETE_WORD -> buildCompleteWordQuestion(info, verse, candidates, rng)
+                QuizType.NEXT_VERSE -> buildNextVerseQuestion(info, verse, map, candidates, rng)
+                QuizType.IDENTIFY_SURAH -> buildIdentifySurahQuestion(info, verse, rng)
+            }
+            if (question != null) questions.add(question)
+        }
+        questions
+    }
+
+    private fun buildCompleteWordQuestion(
+        info: SurahInfo,
+        verse: BundledVerse,
+        pool: List<Pair<Int, BundledVerse>>,
+        rng: Random
+    ): QuizQuestion? {
+        val words = tokenizeVerseText(verse.text)
+        if (words.size < 3) return null
+        val blankIdx = rng.nextInt(1, words.size)
+        val answerWord = words[blankIdx]
+        val answerNorm = ArabicNormalizer.normalize(answerWord)
+
+        val distractors = mutableSetOf<String>()
+        var attempts = 0
+        while (distractors.size < 3 && attempts < 60) {
+            attempts++
+            val randVerse = pool[rng.nextInt(pool.size)].second
+            val randTokens = tokenizeVerseText(randVerse.text)
+            if (randTokens.isEmpty()) continue
+            val candidate = randTokens[rng.nextInt(randTokens.size)]
+            val norm = ArabicNormalizer.normalize(candidate)
+            if (norm.length >= 2 && norm != answerNorm) {
+                distractors.add(candidate)
+            }
+        }
+        if (distractors.size < 3) return null
+
+        val prompt = words.mapIndexed { idx, w -> if (idx == blankIdx) "________" else w }.joinToString(" ")
+        val options = (distractors.toList() + answerWord).shuffled(rng)
+        return QuizQuestion(
+            type = QuizType.COMPLETE_WORD,
+            surahName = info.nameArabic,
+            ayahNumber = verse.number,
+            promptText = prompt,
+            options = options,
+            correctIndex = options.indexOf(answerWord),
+            referenceNote = "سورة ${info.nameArabic} • آية ${verse.number}"
+        )
+    }
+
+    private fun buildNextVerseQuestion(
+        info: SurahInfo,
+        verse: BundledVerse,
+        map: Map<Int, BundledSurah>,
+        pool: List<Pair<Int, BundledVerse>>,
+        rng: Random
+    ): QuizQuestion? {
+        val verses = map[info.number]?.verses.orEmpty()
+        val nextVerse = verses.firstOrNull { it.number == verse.number + 1 } ?: return null
+        val answerText = nextVerse.text
+        val distractors = mutableSetOf<String>()
+        var attempts = 0
+        while (distractors.size < 3 && attempts < 60) {
+            attempts++
+            val candidate = pool[rng.nextInt(pool.size)].second.text
+            if (candidate != answerText && candidate != verse.text && candidate.length <= 120) {
+                distractors.add(candidate)
+            }
+        }
+        if (distractors.size < 3) return null
+        val options = (distractors.toList() + answerText).shuffled(rng)
+        return QuizQuestion(
+            type = QuizType.NEXT_VERSE,
+            surahName = info.nameArabic,
+            ayahNumber = verse.number,
+            promptText = verse.text,
+            options = options,
+            correctIndex = options.indexOf(answerText),
+            referenceNote = "الآية التالية: سورة ${info.nameArabic} • آية ${nextVerse.number}"
+        )
+    }
+
+    private fun buildIdentifySurahQuestion(
+        info: SurahInfo,
+        verse: BundledVerse,
+        rng: Random
+    ): QuizQuestion {
+        val distractors = SurahCatalog.allSurahs
+            .filter { it.number != info.number }
+            .shuffled(rng)
+            .take(3)
+            .map { "سورة ${it.nameArabic}" }
+        val answer = "سورة ${info.nameArabic}"
+        val options = (distractors + answer).shuffled(rng)
+        return QuizQuestion(
+            type = QuizType.IDENTIFY_SURAH,
+            surahName = info.nameArabic,
+            ayahNumber = verse.number,
+            promptText = verse.text,
+            options = options,
+            correctIndex = options.indexOf(answer),
+            referenceNote = "سورة ${info.nameArabic} • آية ${verse.number}"
+        )
+    }
+
+    private fun ensureLoaded(): Map<Int, BundledSurah> {
+        cachedSurahs?.let { return it }
+        val json = context.assets.open("quran_full.json").bufferedReader().use { it.readText() }
         val parsed = bundledAdapter.fromJson(json)
-        val map = parsed?.surahs?.associateBy { it.number }.orEmpty()
-        bundledMap = map
-        return map
+        val surahMap = parsed?.surahs?.associateBy { it.number }.orEmpty()
+
+        val pageMap = HashMap<Int, MutableList<Pair<Int, BundledVerse>>>()
+        surahMap.values.sortedBy { it.number }.forEach { surah ->
+            surah.verses.forEach { verse ->
+                pageMap.getOrPut(verse.page) { mutableListOf() }.add(surah.number to verse)
+            }
+        }
+        cachedPageIndex = pageMap
+        cachedSurahs = surahMap
+        return surahMap
     }
 
     private fun buildSurahContent(
         info: SurahInfo,
-        verses: List<BundledVerse>,
-        fromCache: Boolean
+        verses: List<BundledVerse>
     ): SurahContent {
         val ayahs = verses.mapIndexed { ayahIdx, verse ->
-            val rawTokens = verse.text
-                .split(Regex("\\s+"))
-                .map { it.trim() }
-                .filter { token -> token.isNotEmpty() && !ArabicNormalizer.isPureOrnament(token) }
-
+            val rawTokens = tokenizeVerseText(verse.text)
             val words = rawTokens.mapIndexed { wordIdx, token ->
                 AyahWord(
                     index = wordIdx,
@@ -125,8 +259,21 @@ class QuranRepository(
                     state = if (ayahIdx == 0 && wordIdx == 0) WordState.CURRENT else WordState.PENDING
                 )
             }
-            Ayah(number = verse.number, text = verse.text, words = words)
+            Ayah(
+                surahNumber = info.number,
+                number = verse.number,
+                text = verse.text,
+                words = words,
+                page = verse.page,
+                juz = verse.juz
+            )
         }
-        return SurahContent(info = info, ayahs = ayahs, fromCacheOrOffline = fromCache)
+        return SurahContent(info = info, ayahs = ayahs, fromCacheOrOffline = true)
     }
+
+    private fun tokenizeVerseText(text: String): List<String> =
+        text
+            .split(Regex("\\s+"))
+            .map { it.trim() }
+            .filter { token -> token.isNotEmpty() && !ArabicNormalizer.isPureOrnament(token) }
 }

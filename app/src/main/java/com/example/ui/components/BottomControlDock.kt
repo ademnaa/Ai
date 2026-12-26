@@ -74,13 +74,12 @@ fun BottomControlDock(
                 Brush.verticalGradient(
                     listOf(
                         Color.Transparent,
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.9f),
                         MaterialTheme.colorScheme.background
                     )
                 )
             )
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {

@@ -3,9 +3,21 @@ package com.example.data.model
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 
+enum class AppTab {
+    RECITATION,
+    QUIZ,
+    CHALLENGES,
+    AWARDS
+}
+
 enum class RecitationMode {
     TRACKING,
     MEMORIZATION
+}
+
+enum class RecitationViewMode {
+    MUSHAF,
+    CARDS
 }
 
 enum class WordState {
@@ -19,6 +31,14 @@ enum class WordState {
 enum class RevelationType {
     MECCAN,
     MEDINAN
+}
+
+enum class ErrorCategory {
+    SKIPPED,
+    LETTER_SUBSTITUTION,
+    HARAKAH_OR_MADD,
+    EXTRA_WORD,
+    NEAR_MISS
 }
 
 data class SurahInfo(
@@ -37,9 +57,12 @@ data class AyahWord(
 )
 
 data class Ayah(
+    val surahNumber: Int = 1,
     val number: Int,
     val text: String,
     val words: List<AyahWord>,
+    val page: Int = 1,
+    val juz: Int = 1,
     val isCompleted: Boolean = false
 )
 
@@ -47,6 +70,45 @@ data class SurahContent(
     val info: SurahInfo,
     val ayahs: List<Ayah>,
     val fromCacheOrOffline: Boolean
+)
+
+@JsonClass(generateAdapter = true)
+data class RecitationMistake(
+    @Json(name = "id") val id: String,
+    @Json(name = "surahNumber") val surahNumber: Int,
+    @Json(name = "surahName") val surahName: String,
+    @Json(name = "ayahNumber") val ayahNumber: Int,
+    @Json(name = "expectedWord") val expectedWord: String,
+    @Json(name = "spokenWord") val spokenWord: String,
+    @Json(name = "category") val category: String,
+    @Json(name = "explanation") val explanation: String,
+    @Json(name = "timestampMs") val timestampMs: Long,
+    @Json(name = "resolved") val resolved: Boolean = false
+) {
+    fun categoryEnum(): ErrorCategory =
+        runCatching { ErrorCategory.valueOf(category) }.getOrDefault(ErrorCategory.NEAR_MISS)
+}
+
+enum class QuizType {
+    COMPLETE_WORD,
+    NEXT_VERSE,
+    IDENTIFY_SURAH
+}
+
+enum class QuizScope {
+    ALL_QURAN,
+    JUZ_AMMA,
+    CURRENT_SURAH
+}
+
+data class QuizQuestion(
+    val type: QuizType,
+    val surahName: String,
+    val ayahNumber: Int,
+    val promptText: String,
+    val options: List<String>,
+    val correctIndex: Int,
+    val referenceNote: String
 )
 
 @JsonClass(generateAdapter = true)
@@ -63,25 +125,7 @@ data class BundledSurah(
 @JsonClass(generateAdapter = true)
 data class BundledVerse(
     @Json(name = "number") val number: Int,
-    @Json(name = "text") val text: String
-)
-
-@JsonClass(generateAdapter = true)
-data class QuranApiVersesResponse(
-    @Json(name = "verses") val verses: List<QuranApiVerse>,
-    @Json(name = "pagination") val pagination: QuranApiPagination? = null
-)
-
-@JsonClass(generateAdapter = true)
-data class QuranApiPagination(
-    @Json(name = "current_page") val currentPage: Int = 1,
-    @Json(name = "next_page") val nextPage: Int? = null,
-    @Json(name = "total_pages") val totalPages: Int = 1
-)
-
-@JsonClass(generateAdapter = true)
-data class QuranApiVerse(
-    @Json(name = "id") val id: Int,
-    @Json(name = "verse_key") val verseKey: String,
-    @Json(name = "text_uthmani") val textUthmani: String
+    @Json(name = "text") val text: String,
+    @Json(name = "page") val page: Int = 1,
+    @Json(name = "juz") val juz: Int = 1
 )

@@ -1,6 +1,7 @@
 package com.example.speech
 
 import com.example.data.model.Ayah
+import com.example.data.model.ErrorCategory
 import com.example.data.model.WordState
 
 data class WordCursor(
@@ -8,25 +9,61 @@ data class WordCursor(
     val wordIndex: Int
 )
 
+data class DetectedMistake(
+    val surahNumber: Int,
+    val ayahNumber: Int,
+    val expectedWord: String,
+    val spokenWord: String,
+    val category: ErrorCategory,
+    val explanationArabic: String
+)
+
 data class MatchUpdateResult(
     val ayahs: List<Ayah>,
     val cursor: WordCursor,
     val completedAyahIndices: List<Int>,
     val matchedWordCount: Int,
-    val missedWordCount: Int
+    val missedWordCount: Int,
+    val detectedMistakes: List<DetectedMistake> = emptyList()
 )
 
 /**
- * Stateless helper aligning spoken Arabic tokens against the current surah's word stream.
- * Supports:
- * - Real-time exact & fuzzy matching
- * - Lookahead recovery when a reciter skips 1-3 words (flags skipped words as MISSED)
- * - Automatic ayah completion & advancement
- * - Gentle flagging of mismatched words when an utterance finishes
+ * Stateless aligner matching spoken Arabic tokens against Quranic word streams,
+ * scoring multiple SpeechRecognizer hypotheses, and producing detailed error reports
+ * (SKIPPED, LETTER_SUBSTITUTION, HARAKAH_OR_MADD, EXTRA_WORD, NEAR_MISS).
  */
 object RecitationMatcher {
 
     private const val LOOKAHEAD_WINDOW = 3
+
+    fun pickBestTranscript(
+        ayahs: List<Ayah>,
+        startCursor: WordCursor,
+        candidates: List<String>,
+        consumedOffset: Int
+    ): String {
+        if (candidates.isEmpty()) return ""
+        if (candidates.size == 1 || ayahs.isEmpty()) return candidates.first()
+
+        var bestText = candidates.first()
+        var bestScore = Int.MIN_VALUE
+
+        for (candidate in candidates) {
+            val tokens = ArabicNormalizer.tokenizeTranscript(candidate)
+            val newTokens = if (tokens.size > consumedOffset) {
+                tokens.subList(consumedOffset, tokens.size)
+            } else {
+                tokens
+            }
+            val result = matchTokens(ayahs, startCursor, newTokens, isFinalUtterance = false)
+            val score = (result.matchedWordCount * 10) - (result.missedWordCount * 3)
+            if (score > bestScore) {
+                bestScore = score
+                bestText = candidate
+            }
+        }
+        return bestText
+    }
 
     fun matchTokens(
         ayahs: List<Ayah>,
@@ -35,7 +72,7 @@ object RecitationMatcher {
         isFinalUtterance: Boolean
     ): MatchUpdateResult {
         if (ayahs.isEmpty() || spokenTokens.isEmpty()) {
-            return MatchUpdateResult(ayahs, startCursor, emptyList(), 0, 0)
+            return MatchUpdateResult(ayahs, startCursor, emptyList(), 0, 0, emptyList())
         }
 
         val mutableAyahs = ayahs.map { ayah ->
@@ -43,6 +80,7 @@ object RecitationMatcher {
         }.toMutableList()
 
         val completedAyahs = mutableListOf<Int>()
+        val mistakes = mutableListOf<DetectedMistake>()
         var ayahIdx = startCursor.ayahIndex.coerceIn(0, mutableAyahs.lastIndex)
         var wordIdx = startCursor.wordIndex.coerceAtLeast(0)
         var matchedCount = 0
@@ -52,14 +90,14 @@ object RecitationMatcher {
             val token = ArabicNormalizer.normalize(rawToken)
             if (token.isEmpty()) continue
 
-            // Skip past already completed ayahs
             while (ayahIdx < mutableAyahs.size && wordIdx >= mutableAyahs[ayahIdx].words.size) {
                 ayahIdx++
                 wordIdx = 0
             }
             if (ayahIdx >= mutableAyahs.size) break
 
-            val targetWord = mutableAyahs[ayahIdx].words[wordIdx]
+            val targetAyah = mutableAyahs[ayahIdx]
+            val targetWord = targetAyah.words[wordIdx]
 
             // 1. Direct match on expected word
             if (ArabicNormalizer.wordsMatch(token, targetWord.normalizedForms)) {
@@ -71,7 +109,7 @@ object RecitationMatcher {
                 continue
             }
 
-            // 2. Check if user re-recited the immediately missed word right before cursor
+            // 2. Recover immediately missed word if re-recited
             val prevMissed = findRecentMissedWord(mutableAyahs, ayahIdx, wordIdx)
             if (prevMissed != null &&
                 ArabicNormalizer.wordsMatch(
@@ -84,19 +122,30 @@ object RecitationMatcher {
                 continue
             }
 
-            // 3. Lookahead window (1..LOOKAHEAD_WINDOW) across ayah boundary
+            // 3. Lookahead window across ayah boundary
             val lookaheadMatch = findLookaheadMatch(mutableAyahs, ayahIdx, wordIdx, token)
             if (lookaheadMatch != null) {
-                // Mark skipped words between current cursor and match as MISSED
                 var scanAyah = ayahIdx
                 var scanWord = wordIdx
                 while (scanAyah < lookaheadMatch.ayahIndex ||
                     (scanAyah == lookaheadMatch.ayahIndex && scanWord < lookaheadMatch.wordIndex)
                 ) {
-                    val wState = mutableAyahs[scanAyah].words[scanWord].state
-                    if (wState == WordState.PENDING || wState == WordState.CURRENT) {
+                    val skippedAyah = mutableAyahs[scanAyah]
+                    val skippedWord = skippedAyah.words[scanWord]
+                    if (skippedWord.state == WordState.PENDING || skippedWord.state == WordState.CURRENT) {
                         setWordState(mutableAyahs, scanAyah, scanWord, WordState.MISSED)
                         missedCount++
+                        val analysis = ArabicNormalizer.analyzeWordDifference(skippedWord.text, "")
+                        mistakes.add(
+                            DetectedMistake(
+                                surahNumber = skippedAyah.surahNumber,
+                                ayahNumber = skippedAyah.number,
+                                expectedWord = skippedWord.text,
+                                spokenWord = "—",
+                                category = analysis.category,
+                                explanationArabic = analysis.explanationArabic
+                            )
+                        )
                     }
                     scanWord++
                     if (scanWord >= mutableAyahs[scanAyah].words.size) {
@@ -117,17 +166,43 @@ object RecitationMatcher {
                 continue
             }
 
-            // 4. On final utterance result, gently flag expected word as MISSED if unrecognized
+            // 4. Ignore accidental immediate repetition of the previous matched word
+            if (isImmediateRepetition(mutableAyahs, ayahIdx, wordIdx, token)) {
+                continue
+            }
+
+            // 5. On final utterance result, log exact classified error (letter / madd / tashkeel / extra)
             if (isFinalUtterance) {
                 val current = mutableAyahs[ayahIdx].words[wordIdx]
                 if (current.state == WordState.PENDING || current.state == WordState.CURRENT) {
                     setWordState(mutableAyahs, ayahIdx, wordIdx, WordState.MISSED)
                     missedCount++
+                    val analysis = ArabicNormalizer.analyzeWordDifference(current.text, rawToken)
+                    mistakes.add(
+                        DetectedMistake(
+                            surahNumber = targetAyah.surahNumber,
+                            ayahNumber = targetAyah.number,
+                            expectedWord = current.text,
+                            spokenWord = rawToken,
+                            category = analysis.category,
+                            explanationArabic = analysis.explanationArabic
+                        )
+                    )
+                } else {
+                    mistakes.add(
+                        DetectedMistake(
+                            surahNumber = targetAyah.surahNumber,
+                            ayahNumber = targetAyah.number,
+                            expectedWord = current.text,
+                            spokenWord = rawToken,
+                            category = ErrorCategory.EXTRA_WORD,
+                            explanationArabic = "كلمة زائدة التقطها الميكروفون: «$rawToken»"
+                        )
+                    )
                 }
             }
         }
 
-        // Update CURRENT focus marker cleanly
         clearCurrentMarkers(mutableAyahs)
         if (ayahIdx < mutableAyahs.size && wordIdx < mutableAyahs[ayahIdx].words.size) {
             val existing = mutableAyahs[ayahIdx].words[wordIdx].state
@@ -142,8 +217,25 @@ object RecitationMatcher {
             cursor = WordCursor(ayahIdx, wordIdx),
             completedAyahIndices = completedAyahs.distinct(),
             matchedWordCount = matchedCount,
-            missedWordCount = missedCount
+            missedWordCount = missedCount,
+            detectedMistakes = mistakes
         )
+    }
+
+    private fun isImmediateRepetition(
+        ayahs: List<Ayah>,
+        ayahIdx: Int,
+        wordIdx: Int,
+        token: String
+    ): Boolean {
+        val prevWord = if (wordIdx > 0) {
+            ayahs[ayahIdx].words[wordIdx - 1]
+        } else if (ayahIdx > 0 && ayahs[ayahIdx - 1].words.isNotEmpty()) {
+            ayahs[ayahIdx - 1].words.last()
+        } else {
+            return false
+        }
+        return ArabicNormalizer.wordsMatch(token, prevWord.normalizedForms)
     }
 
     private fun findLookaheadMatch(
