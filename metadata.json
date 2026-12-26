@@ -1,0 +1,6 @@
+{
+  "name": "ورتّل",
+  "description": "تطبيق أندرويد حديث لتتبع تلاوة القرآن الكريم واختبار الحفظ بالتعرف الصوتي الفوري ودعم كامل للعربية",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
