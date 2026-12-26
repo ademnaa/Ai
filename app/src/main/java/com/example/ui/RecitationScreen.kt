@@ -186,6 +186,7 @@ fun RecitationScreen(
                     AppTab.RECITATION -> {
                         RecitationHeader(
                             currentSurah = state.currentSurah,
+                            currentPage = state.currentMushafPage,
                             progress = state.progress,
                             mode = state.mode,
                             unresolvedMistakes = state.unresolvedMistakeCount,
@@ -240,12 +241,12 @@ fun RecitationScreen(
                                             .fillMaxWidth()
                                             .weight(1f),
                                         contentPadding = PaddingValues(
-                                            start = 12.dp,
-                                            end = 12.dp,
+                                            start = 6.dp,
+                                            end = 6.dp,
                                             top = 4.dp,
                                             bottom = 148.dp
                                         ),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         item(key = "mushaf_${state.currentMushafPage}") {
                                             MushafPageView(
@@ -413,6 +414,7 @@ fun RecitationScreen(
             mistakes = state.mistakes,
             onResolveMistake = viewModel::resolveMistake,
             onClearResolved = viewModel::clearResolvedMistakes,
+            onClearAll = viewModel::clearAllMistakes,
             onDismiss = { showErrorCorrector = false }
         )
     }

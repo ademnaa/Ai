@@ -95,7 +95,9 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     private val _uiState = MutableStateFlow(RecitationUiState())
     val uiState: StateFlow<RecitationUiState> = _uiState.asStateFlow()
 
-    private var lastUtteranceConsumedCount = 0
+    private var utteranceAnchorCursor = WordCursor(0, 0)
+    private var utteranceBaseAyahs: List<Ayah>? = null
+    private val sessionCompletedAyahKeys = mutableSetOf<String>()
 
     private val speechManager = SpeechRecognitionManager(application) { event ->
         handleSpeechEvent(event)
@@ -114,7 +116,10 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val initialProgress = preferences.progressFlow.first()
             if (initialProgress.viewMode == RecitationViewMode.MUSHAF) {
-                loadMushafPage(initialProgress.lastMushafPage)
+                loadMushafPage(
+                    pageNumber = initialProgress.lastMushafPage,
+                    focusSurahNumber = initialProgress.lastSurahNumber
+                )
             } else {
                 loadSurah(initialProgress.lastSurahNumber)
             }
@@ -139,9 +144,12 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             preferences.setViewMode(nextMode)
             if (nextMode == RecitationViewMode.MUSHAF) {
-                val targetPage = _uiState.value.ayahs.firstOrNull()?.page
-                    ?: repository.getFirstPageOfSurah(_uiState.value.currentSurah.number)
-                loadMushafPage(targetPage)
+                val activeSurahNum = _uiState.value.currentSurah.number
+                val targetPage = _uiState.value.ayahs
+                    .firstOrNull { it.surahNumber == activeSurahNum }?.page
+                    ?: _uiState.value.ayahs.firstOrNull()?.page
+                    ?: repository.getFirstPageOfSurah(activeSurahNum)
+                loadMushafPage(targetPage, focusSurahNumber = activeSurahNum)
             } else {
                 loadSurah(_uiState.value.currentSurah.number)
             }
@@ -154,7 +162,7 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             viewModelScope.launch {
                 val page = repository.getFirstPageOfSurah(surahNumber)
                 preferences.setLastSurah(surahNumber)
-                loadMushafPage(page)
+                loadMushafPage(page, focusSurahNumber = surahNumber)
             }
         } else {
             loadSurah(surahNumber)
@@ -163,7 +171,7 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
     fun goToMushafPage(page: Int) {
         stopListening()
-        loadMushafPage(page.coerceIn(1, 604))
+        loadMushafPage(page.coerceIn(1, 604), focusSurahNumber = null)
     }
 
     fun nextMushafPage() {
@@ -178,13 +186,16 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
     fun retryLoadSurah() {
         if (_uiState.value.progress.viewMode == RecitationViewMode.MUSHAF) {
-            loadMushafPage(_uiState.value.currentMushafPage)
+            loadMushafPage(
+                pageNumber = _uiState.value.currentMushafPage,
+                focusSurahNumber = _uiState.value.currentSurah.number
+            )
         } else {
             loadSurah(_uiState.value.currentSurah.number)
         }
     }
 
-    private fun loadMushafPage(pageNumber: Int) {
+    private fun loadMushafPage(pageNumber: Int, focusSurahNumber: Int? = null) {
         val safePage = pageNumber.coerceIn(1, 604)
         _uiState.update {
             it.copy(
@@ -198,22 +209,44 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 isErrorStatus = false
             )
         }
-        lastUtteranceConsumedCount = 0
+        utteranceBaseAyahs = null
+        utteranceAnchorCursor = WordCursor(0, 0)
+        sessionCompletedAyahKeys.clear()
 
         viewModelScope.launch {
             repository.getMushafPage(safePage)
                 .onSuccess { pageAyahs ->
-                    val leadSurahNum = pageAyahs.firstOrNull()?.surahNumber ?: 1
-                    val info = SurahCatalog.findByNumber(leadSurahNum)
+                    // Jump directly to the requested surah if this page is shared (e.g. Al-Ghashiyah on p.592)
+                    val focusIdx = if (focusSurahNumber != null) {
+                        pageAyahs.indexOfFirst { it.surahNumber == focusSurahNumber }.coerceAtLeast(0)
+                    } else {
+                        0
+                    }
+                    val preparedAyahs = pageAyahs.mapIndexed { idx, ayah ->
+                        ayah.copy(
+                            isCompleted = false,
+                            words = ayah.words.mapIndexed { wIdx, word ->
+                                word.copy(
+                                    state = if (idx == focusIdx && wIdx == 0) WordState.CURRENT else WordState.PENDING
+                                )
+                            }
+                        )
+                    }
+                    val targetSurahNum = preparedAyahs.getOrNull(focusIdx)?.surahNumber
+                        ?: focusSurahNumber
+                        ?: 1
+                    val info = SurahCatalog.findByNumber(targetSurahNum)
                     preferences.setLastMushafPage(safePage)
-                    preferences.setLastSurah(leadSurahNum)
+                    preferences.setLastSurah(targetSurahNum)
+                    utteranceAnchorCursor = WordCursor(focusIdx, 0)
+                    utteranceBaseAyahs = preparedAyahs
                     _uiState.update {
                         it.copy(
                             currentSurah = info,
                             currentMushafPage = safePage,
-                            ayahs = pageAyahs,
+                            ayahs = preparedAyahs,
                             loadState = SurahLoadState.Ready,
-                            activeAyahIndex = 0,
+                            activeAyahIndex = focusIdx,
                             activeWordIndex = 0,
                             isUsingOfflineCopy = true
                         )
@@ -245,7 +278,9 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 isErrorStatus = false
             )
         }
-        lastUtteranceConsumedCount = 0
+        utteranceBaseAyahs = null
+        utteranceAnchorCursor = WordCursor(0, 0)
+        sessionCompletedAyahKeys.clear()
 
         viewModelScope.launch {
             repository.getSurah(surahNumber)
@@ -253,6 +288,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                     val firstPage = content.ayahs.firstOrNull()?.page ?: 1
                     preferences.setLastSurah(surahNumber)
                     preferences.setLastMushafPage(firstPage)
+                    utteranceAnchorCursor = WordCursor(0, 0)
+                    utteranceBaseAyahs = content.ayahs
                     _uiState.update {
                         it.copy(
                             currentSurah = content.info,
@@ -300,7 +337,7 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         if (_uiState.value.isSurahCompleted) {
             replaySurah()
         }
-        lastUtteranceConsumedCount = 0
+        snapshotAnchorFromCurrentState()
         _uiState.update {
             it.copy(
                 isListening = true,
@@ -314,7 +351,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
     fun stopListening() {
         speechManager.stopListening()
-        lastUtteranceConsumedCount = 0
+        utteranceBaseAyahs = null
+        utteranceAnchorCursor = WordCursor(_uiState.value.activeAyahIndex, _uiState.value.activeWordIndex)
         _uiState.update {
             it.copy(
                 isListening = false,
@@ -339,10 +377,14 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         val targetIndex = state.activeAyahIndex.coerceIn(0, (state.ayahs.size - 1).coerceAtLeast(0))
         if (state.ayahs.isEmpty()) return
 
-        lastUtteranceConsumedCount = 0
         val updated = resetAyahFrom(state.ayahs, targetIndex)
+        val activeSurah = updated.getOrNull(targetIndex)?.let { SurahCatalog.findByNumber(it.surahNumber) }
+            ?: state.currentSurah
+        utteranceBaseAyahs = updated
+        utteranceAnchorCursor = WordCursor(targetIndex, 0)
         _uiState.update {
             it.copy(
+                currentSurah = activeSurah,
                 ayahs = updated,
                 activeAyahIndex = targetIndex,
                 activeWordIndex = 0,
@@ -355,15 +397,19 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun selectAyah(ayahIndex: Int) {
-        val state = _uiState.value
-        if (ayahIndex !in state.ayahs.indices) return
+        jumpToWord(ayahIndex, 0)
+    }
 
-        lastUtteranceConsumedCount = 0
+    fun jumpToWord(ayahIndex: Int, wordIndex: Int) {
+        val state = _uiState.value
+        val targetAyah = state.ayahs.getOrNull(ayahIndex) ?: return
+        val safeWordIdx = wordIndex.coerceIn(0, (targetAyah.words.size - 1).coerceAtLeast(0))
+
         val updated = state.ayahs.mapIndexed { aIdx, ayah ->
             ayah.copy(
                 words = ayah.words.mapIndexed { wIdx, word ->
                     val newState = when {
-                        aIdx == ayahIndex && wIdx == 0 && word.state != WordState.MATCHED -> WordState.CURRENT
+                        aIdx == ayahIndex && wIdx == safeWordIdx -> WordState.CURRENT
                         word.state == WordState.CURRENT -> WordState.PENDING
                         else -> word.state
                     }
@@ -371,12 +417,17 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 }
             )
         }
+        val activeSurah = SurahCatalog.findByNumber(targetAyah.surahNumber)
+        utteranceBaseAyahs = updated
+        utteranceAnchorCursor = WordCursor(ayahIndex, safeWordIdx)
         _uiState.update {
             it.copy(
+                currentSurah = activeSurah,
                 ayahs = updated,
                 activeAyahIndex = ayahIndex,
-                activeWordIndex = 0,
-                isSurahCompleted = false
+                activeWordIndex = safeWordIdx,
+                isSurahCompleted = false,
+                liveTranscript = ""
             )
         }
     }
@@ -394,7 +445,7 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     fun replaySurah() {
         val state = _uiState.value
         if (state.ayahs.isEmpty()) return
-        lastUtteranceConsumedCount = 0
+        sessionCompletedAyahKeys.clear()
         val updated = state.ayahs.mapIndexed { aIdx, ayah ->
             ayah.copy(
                 isCompleted = false,
@@ -403,8 +454,13 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 }
             )
         }
+        val firstSurah = updated.firstOrNull()?.let { SurahCatalog.findByNumber(it.surahNumber) }
+            ?: state.currentSurah
+        utteranceBaseAyahs = updated
+        utteranceAnchorCursor = WordCursor(0, 0)
         _uiState.update {
             it.copy(
+                currentSurah = firstSurah,
                 ayahs = updated,
                 activeAyahIndex = 0,
                 activeWordIndex = 0,
@@ -436,6 +492,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
         if (shouldOpenHint) {
             _uiState.update { it.copy(hintTarget = HintTarget(ayahIndex, wordIndex, word)) }
+        } else {
+            jumpToWord(ayahIndex, wordIndex)
         }
     }
 
@@ -472,6 +530,11 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         val remaining = _uiState.value.mistakes.filterNot { it.resolved }
         _uiState.update { it.copy(mistakes = remaining) }
         viewModelScope.launch { mistakeStore.saveMistakes(remaining) }
+    }
+
+    fun clearAllMistakes() {
+        _uiState.update { it.copy(mistakes = emptyList()) }
+        viewModelScope.launch { mistakeStore.saveMistakes(emptyList()) }
     }
 
     // Quiz methods
@@ -577,10 +640,16 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun snapshotAnchorFromCurrentState() {
+        val state = _uiState.value
+        utteranceBaseAyahs = state.ayahs
+        utteranceAnchorCursor = WordCursor(state.activeAyahIndex, state.activeWordIndex)
+    }
+
     private fun handleSpeechEvent(event: SpeechEvent) {
         when (event) {
             SpeechEvent.Ready -> {
-                lastUtteranceConsumedCount = 0
+                snapshotAnchorFromCurrentState()
                 _uiState.update {
                     it.copy(isListening = true, statusMessage = null, isErrorStatus = false)
                 }
@@ -596,7 +665,6 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
             is SpeechEvent.FinalAlternatives -> {
                 processCandidates(event.candidates, isFinal = true)
-                lastUtteranceConsumedCount = 0
             }
 
             is SpeechEvent.Error -> {
@@ -624,60 +692,113 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun processCandidates(candidates: List<String>, isFinal: Boolean) {
         val state = _uiState.value
+        val baseAyahs = utteranceBaseAyahs ?: state.ayahs
+        if (baseAyahs.isEmpty()) return
+
+        val safeAnchor = WordCursor(
+            ayahIndex = utteranceAnchorCursor.ayahIndex.coerceIn(0, baseAyahs.lastIndex),
+            wordIndex = utteranceAnchorCursor.wordIndex.coerceAtLeast(0)
+        )
+
         val bestTranscript = RecitationMatcher.pickBestTranscript(
-            ayahs = state.ayahs,
-            startCursor = WordCursor(state.activeAyahIndex, state.activeWordIndex),
-            candidates = candidates,
-            consumedOffset = lastUtteranceConsumedCount
+            ayahs = baseAyahs,
+            anchorCursor = safeAnchor,
+            candidates = candidates
         )
         val tokens = ArabicNormalizer.tokenizeTranscript(bestTranscript)
         if (tokens.isEmpty()) return
 
-        _uiState.update { it.copy(liveTranscript = bestTranscript, statusMessage = null, isErrorStatus = false) }
-
-        val newTokens = if (tokens.size > lastUtteranceConsumedCount) {
-            tokens.subList(lastUtteranceConsumedCount, tokens.size)
-        } else {
-            emptyList()
+        _uiState.update {
+            it.copy(
+                liveTranscript = bestTranscript,
+                statusMessage = null,
+                isErrorStatus = false
+            )
         }
-        if (newTokens.isEmpty()) return
 
-        val result = RecitationMatcher.matchTokens(
-            ayahs = state.ayahs,
-            startCursor = WordCursor(state.activeAyahIndex, state.activeWordIndex),
-            spokenTokens = newTokens,
-            isFinalUtterance = isFinal
+        val result = RecitationMatcher.alignFromAnchor(
+            ayahs = baseAyahs,
+            anchorCursor = safeAnchor,
+            spokenTokens = tokens,
+            recordMistakes = isFinal
         )
 
-        if (result.matchedWordCount > 0 || result.missedWordCount > 0) {
-            lastUtteranceConsumedCount = tokens.size
-        }
+        val hasProgress = result.matchedWordCount > 0 || result.missedWordCount > 0
+        if (!hasProgress && !isFinal) return
 
-        // Persist newly detected mistakes for the Error Corrector
-        if (result.detectedMistakes.isNotEmpty()) {
-            val newRecords = result.detectedMistakes.map { m ->
-                RecitationMistake(
-                    id = UUID.randomUUID().toString(),
-                    surahNumber = m.surahNumber,
-                    surahName = SurahCatalog.findByNumber(m.surahNumber).nameArabic,
-                    ayahNumber = m.ayahNumber,
-                    expectedWord = m.expectedWord,
-                    spokenWord = m.spokenWord,
-                    category = m.category.name,
-                    explanation = m.explanationArabic,
-                    timestampMs = System.currentTimeMillis(),
-                    resolved = false
-                )
+        // Advance utterance anchor cleanly only after Android commits a final segment
+        if (isFinal) {
+            if (hasProgress) {
+                utteranceBaseAyahs = result.ayahs
+                utteranceAnchorCursor = result.cursor
+            } else {
+                utteranceBaseAyahs = baseAyahs
+                utteranceAnchorCursor = safeAnchor
             }
-            val merged = (newRecords + _uiState.value.mistakes).take(150)
-            _uiState.update { it.copy(mistakes = merged) }
-            viewModelScope.launch { mistakeStore.saveMistakes(merged) }
         }
 
-        val completedCount = result.completedAyahIndices.size
-        if (completedCount > 0) {
+        // Persist newly detected mistakes (deduplicated against unresolved items) & auto-resolve fixed ones
+        if (result.detectedMistakes.isNotEmpty() || result.resolvedWords.isNotEmpty()) {
+            var currentMistakes = _uiState.value.mistakes
+            var changed = false
+
+            if (result.resolvedWords.isNotEmpty()) {
+                val resolvedSet = result.resolvedWords.toSet()
+                currentMistakes = currentMistakes.map { item ->
+                    if (!item.resolved && (item.surahNumber to item.expectedWord) in resolvedSet) {
+                        changed = true
+                        viewModelScope.launch { preferences.recordMistakeFixed() }
+                        item.copy(resolved = true)
+                    } else {
+                        item
+                    }
+                }
+            }
+
+            if (result.detectedMistakes.isNotEmpty()) {
+                val existingKeys = currentMistakes
+                    .filterNot { it.resolved }
+                    .map { Triple(it.surahNumber, it.ayahNumber, it.expectedWord) }
+                    .toMutableSet()
+
+                val newRecords = result.detectedMistakes.mapNotNull { m ->
+                    val key = Triple(m.surahNumber, m.ayahNumber, m.expectedWord)
+                    if (existingKeys.add(key)) {
+                        RecitationMistake(
+                            id = UUID.randomUUID().toString(),
+                            surahNumber = m.surahNumber,
+                            surahName = SurahCatalog.findByNumber(m.surahNumber).nameArabic,
+                            ayahNumber = m.ayahNumber,
+                            expectedWord = m.expectedWord,
+                            spokenWord = m.spokenWord,
+                            category = m.category.name,
+                            explanation = m.explanationArabic,
+                            timestampMs = System.currentTimeMillis(),
+                            resolved = false
+                        )
+                    } else null
+                }
+                if (newRecords.isNotEmpty()) {
+                    changed = true
+                    currentMistakes = (newRecords + currentMistakes).take(150)
+                }
+            }
+
+            if (changed) {
+                _uiState.update { it.copy(mistakes = currentMistakes) }
+                viewModelScope.launch { mistakeStore.saveMistakes(currentMistakes) }
+            }
+        }
+
+        // Record newly completed ayahs once per session to prevent duplicate XP during partial revisions
+        val newlyCompleted = result.completedAyahIndices.mapNotNull { idx ->
+            val ayah = result.ayahs.getOrNull(idx) ?: return@mapNotNull null
+            val key = "${ayah.surahNumber}_${ayah.number}"
+            if (sessionCompletedAyahKeys.add(key)) key else null
+        }
+        if (newlyCompleted.isNotEmpty()) {
             viewModelScope.launch {
-                repeat(completedCount) {
+                repeat(newlyCompleted.size) {
                     preferences.recordAyahCompleted()
                 }
             }
@@ -699,18 +820,20 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        val safeAyahIdx = result.cursor.ayahIndex.coerceIn(0, (result.ayahs.size - 1).coerceAtLeast(0))
-        val activeSurah = result.ayahs.getOrNull(safeAyahIdx)?.let { SurahCatalog.findByNumber(it.surahNumber) }
-            ?: state.currentSurah
+        if (hasProgress) {
+            val safeAyahIdx = result.cursor.ayahIndex.coerceIn(0, (result.ayahs.size - 1).coerceAtLeast(0))
+            val activeSurah = result.ayahs.getOrNull(safeAyahIdx)?.let { SurahCatalog.findByNumber(it.surahNumber) }
+                ?: state.currentSurah
 
-        _uiState.update {
-            it.copy(
-                currentSurah = activeSurah,
-                ayahs = result.ayahs,
-                activeAyahIndex = safeAyahIdx,
-                activeWordIndex = result.cursor.wordIndex,
-                isSurahCompleted = allDone
-            )
+            _uiState.update {
+                it.copy(
+                    currentSurah = activeSurah,
+                    ayahs = result.ayahs,
+                    activeAyahIndex = safeAyahIdx,
+                    activeWordIndex = result.cursor.wordIndex,
+                    isSurahCompleted = allDone
+                )
+            }
         }
 
         if (allDone) {

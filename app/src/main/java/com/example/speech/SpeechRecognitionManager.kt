@@ -20,8 +20,8 @@ sealed interface SpeechEvent {
 }
 
 /**
- * Enhanced free Android SpeechRecognizer wrapper configured for Arabic (ar-SA)
- * requesting up to 5 alternative hypotheses so Quranic word matching picks the highest-accuracy match.
+ * Optimized continuous Arabic SpeechRecognizer wrapper (ar-SA) with top-5 hypotheses,
+ * clean restart cadence, and reliable silence handling for seamless Quran recitation.
  */
 class SpeechRecognitionManager(
     context: Context,
@@ -86,8 +86,9 @@ class SpeechRecognitionManager(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-SA")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2600L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L)
         }
 
         runCatching {
@@ -98,7 +99,7 @@ class SpeechRecognitionManager(
         }
     }
 
-    private fun scheduleRestart(delayMs: Long = 220L) {
+    private fun scheduleRestart(delayMs: Long = 160L) {
         mainHandler.removeCallbacks(restartRunnable)
         if (shouldKeepListening) {
             mainHandler.postDelayed(restartRunnable, delayMs)
@@ -131,25 +132,29 @@ class SpeechRecognitionManager(
                 error == SpeechRecognizer.ERROR_NETWORK ||
                 error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
 
-            if (isSoftTimeout && shouldKeepListening && consecutiveErrors < 8) {
+            if (isSoftTimeout && shouldKeepListening) {
                 consecutiveErrors++
-                scheduleRestart(280L)
+                val delay = min(600L, 180L + (consecutiveErrors * 60L))
+                if (consecutiveErrors <= 15) {
+                    scheduleRestart(delay)
+                    return
+                }
+            }
+
+            if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && shouldKeepListening && consecutiveErrors < 5) {
+                consecutiveErrors++
+                runCatching { recognizer?.cancel() }
+                scheduleRestart(380L)
                 return
             }
 
-            if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && shouldKeepListening && consecutiveErrors < 4) {
-                consecutiveErrors++
-                scheduleRestart(420L)
-                return
-            }
-
-            if (isFatal || consecutiveErrors >= 8) {
+            if (isFatal || consecutiveErrors > 15) {
                 shouldKeepListening = false
             }
 
             onEvent(SpeechEvent.Error(error, isFatal = isFatal || !shouldKeepListening))
             if (shouldKeepListening) {
-                scheduleRestart(360L)
+                scheduleRestart(320L)
             }
         }
 
@@ -164,7 +169,7 @@ class SpeechRecognitionManager(
                 onEvent(SpeechEvent.FinalAlternatives(list))
             }
             if (shouldKeepListening) {
-                scheduleRestart(180L)
+                scheduleRestart(140L)
             }
         }
 

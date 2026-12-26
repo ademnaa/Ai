@@ -31,8 +31,9 @@ data class ErrorAnalysis(
 )
 
 /**
- * Smart Arabic & Uthmani Quranic text normalizer, phonetic matcher,
- * and multi-category error & tashkeel analyzer.
+ * High-accuracy Arabic & Uthmani Quranic text normalizer designed for Android SpeechRecognizer.
+ * Handles Uthmani dagger alef, silent waw/ya, Quranic spelling variants, Huroof Muqatta'at,
+ * and common emphatic/interdental ASR confusions without triggering false errors.
  */
 object ArabicNormalizer {
 
@@ -48,13 +49,70 @@ object ArabicNormalizer {
     private const val DAMMATAN = '\u064C'
     private const val KASRATAN = '\u064D'
 
+    // All tashkeel, tanween, Quranic stop/pause signs, small high letters, sukun & shaddah
     private val DIACRITICS_AND_MARKS = Regex(
-        "[\u0610-\u061A\u064B-\u065F\u06D6-\u06DC\u06DF-\u06E4\u06E7-\u06E8\u06EA-\u06ED\u06DD\u06DE\u06E9]"
+        "[\u0610-\u061A\u064B-\u065F\u06D6-\u06ED\u06DD\u06DE\u06E9\u08D3-\u08FF]"
     )
 
     private val NON_ARABIC_LETTERS = Regex("[^\u0621-\u063A\u0641-\u064A]")
 
-    // Frequently confused Arabic letter pairs in Quranic recitation
+    // Well-known Uthmani vs standard modern Arabic spelling equivalents
+    private val QURANIC_ASR_EQUIVALENTS = mapOf(
+        "الرحمن" to listOf("الرحمان", "رحمن", "رحمان"),
+        "السموات" to listOf("السماوات"),
+        "سماوات" to listOf("سموات"),
+        "ابرهيم" to listOf("ابراهيم"),
+        "اسمعيل" to listOf("اسماعيل"),
+        "اسحق" to listOf("اسحاق"),
+        "سليمن" to listOf("سليمان"),
+        "هرون" to listOf("هارون"),
+        "الصلوه" to listOf("الصلاه", "صلاه", "صلوه"),
+        "الزكوه" to listOf("الزكاه", "زكاه", "زكوه"),
+        "الحيوه" to listOf("الحياه", "حياه", "حيوه"),
+        "الغدوه" to listOf("الغداه"),
+        "مشكوه" to listOf("مشكاه"),
+        "اوليك" to listOf("اولئك", "اولائك"),
+        "هولا" to listOf("هؤلاء", "هؤلا"),
+        "هذا" to listOf("هاذا"),
+        "هذه" to listOf("هاذه"),
+        "ذلك" to listOf("ذالك"),
+        "اولئك" to listOf("اوليك", "اولائك"),
+        "لكن" to listOf("لاكن"),
+        "لكنه" to listOf("لاكنه"),
+        "اله" to listOf("الاه"),
+        "الله" to listOf("لله", "الاه"),
+        "لله" to listOf("الله"),
+        "يايها" to listOf("ياايها"),
+        "ياايها" to listOf("يايها"),
+        "هاانتم" to listOf("هانتم", "هاانتم"),
+        "اتيك" to listOf("اتاك", "اتايك"),
+        "راي" to listOf("راا", "راي"),
+        "جاء" to listOf("جا", "جاء"),
+        "شاي" to listOf("شي", "شئ"),
+        "تصل" to listOf("تصلي", "تصلا"),
+        "تسق" to listOf("تسقي", "تسقا"),
+        "ان" to listOf("انا", "ان"),
+        "عالمين" to listOf("علمين"),
+        "العالمين" to listOf("العلمين"),
+        "ملك" to listOf("مالك"),
+        "مالك" to listOf("ملك"),
+        "الصراط" to listOf("السراط", "صراط", "سراط"),
+        "صراط" to listOf("سراط", "الصراط"),
+        "الم" to listOf("الفلامميم", "الم"),
+        "المص" to listOf("الفلامميمصاد"),
+        "الر" to listOf("الفلامرا"),
+        "المر" to listOf("الفلامميمرا"),
+        "كهيعص" to listOf("كافهايعينصاد"),
+        "طه" to listOf("طاها", "طه"),
+        "طسم" to listOf("طاسينميم"),
+        "طس" to listOf("طاسين"),
+        "يس" to listOf("ياسين", "يس"),
+        "ص" to listOf("صاد", "ص"),
+        "حم" to listOf("حاميم", "حم"),
+        "ق" to listOf("قاف", "ق"),
+        "ن" to listOf("نون", "ن")
+    )
+
     private val CONFUSABLE_PAIRS = mapOf(
         setOf('ص', 'س') to "حرف الصاد المفخّم والسين المرقّق",
         setOf('ض', 'د') to "حرف الضاد المفخّم والدال المرقّق",
@@ -68,23 +126,6 @@ object ArabicNormalizer {
         setOf('ح', 'ه') to "حرف الحاء الحلقي والهاء",
         setOf('ع', 'ا') to "حرف العين والهمزة/الألف",
         setOf('غ', 'خ') to "حرف الغين والخاء"
-    )
-
-    // Common Huroof Muqatta'at spellings from SpeechRecognizer
-    private val MUQATTAAT_ALIASES = mapOf(
-        "الم" to listOf("الم", "الف لام ميم"),
-        "المص" to listOf("المص", "الف لام ميم صاد"),
-        "الر" to listOf("الر", "الف لام را"),
-        "المر" to listOf("المر", "الف لام ميم را"),
-        "كهيعص" to listOf("كهيعص", "كاف ها يا عين صاد"),
-        "طه" to listOf("طه", "طا ها"),
-        "طسم" to listOf("طسم", "طا سين ميم"),
-        "طس" to listOf("طس", "طا سين"),
-        "يس" to listOf("يس", "ياسين", "يا سين"),
-        "ص" to listOf("ص", "صاد"),
-        "حم" to listOf("حم", "حاميم", "حا ميم"),
-        "ق" to listOf("ق", "قاف"),
-        "ن" to listOf("ن", "نون")
     )
 
     fun isPureOrnament(token: String): Boolean {
@@ -105,30 +146,44 @@ object ArabicNormalizer {
         if (stripped.isNotEmpty()) candidates.add(stripped)
         if (expanded.isNotEmpty()) candidates.add(expanded)
 
-        // Uthmani waw/ya carrying dagger alef (e.g. الصلوة -> الصلاه, الزكوة -> الزكاه)
+        // Uthmani waw/ya carrying dagger alef (الصلوة -> الصلاه, أتىٰك -> اتاك, تصلىٰ -> تصلي/تصلا)
         if (input.contains("و$DAGGER_ALEF") || input.contains("و$MADDAH_ABOVE$DAGGER_ALEF")) {
             candidates.add(stripped.replace("وه", "اه").replace("و", "ا"))
         }
         if (input.contains("ى$DAGGER_ALEF") || input.contains("ي$DAGGER_ALEF")) {
-            candidates.add(
-                input.replace(TATWEEL.toString(), "")
-                    .replace("ى$DAGGER_ALEF", "ا")
-                    .replace("ي$DAGGER_ALEF", "ا")
-                    .let { normalizeInternal(it, expandDaggerAlef = false) }
-            )
+            val replaced = input.replace(TATWEEL.toString(), "")
+                .replace("ى$DAGGER_ALEF", "ا")
+                .replace("ي$DAGGER_ALEF", "ا")
+            val normReplaced = normalizeInternal(replaced, expandDaggerAlef = false)
+            if (normReplaced.isNotEmpty()) candidates.add(normReplaced)
+            // Also keep final ya variant
+            candidates.add(normReplaced.replace(Regex("ا$"), "ي"))
         }
-        if (stripped == "لله" || stripped == "الله") {
-            candidates.add("لله")
-            candidates.add("الله")
+        // Final alef maqsura spoken as alef or ya
+        if (stripped.endsWith('ي') && stripped.length >= 3) {
+            candidates.add(stripped.dropLast(1) + 'ا')
         }
-        // Silent terminal alef in plural verbs
+        // Silent terminal alef in plural verbs (آمنوا -> امنو)
         if (stripped.length >= 4 && stripped.endsWith("وا")) {
             candidates.add(stripped.dropLast(1))
         }
-        // Huroof Muqatta'at
-        MUQATTAAT_ALIASES[stripped]?.forEach { alias ->
-            val normAlias = normalize(alias)
-            if (normAlias.isNotEmpty()) candidates.add(normAlias)
+        // Terminal tanween fath occasionally emitted as extra alef
+        if (input.contains(FATHATAN) && stripped.length >= 3) {
+            candidates.add(stripped.trimEnd('ا'))
+            candidates.add("${stripped.trimEnd('ا')}ا")
+        }
+        // Lookup known Quranic / ASR variants
+        val seedList = candidates.toList()
+        for (s in seedList) {
+            QURANIC_ASR_EQUIVALENTS[s]?.forEach { eq ->
+                val normEq = normalize(eq)
+                if (normEq.isNotEmpty()) candidates.add(normEq)
+            }
+        }
+        // Also support matching without standalone hamza 'ء'
+        seedList.forEach { s ->
+            val noHamza = s.replace("ء", "")
+            if (noHamza.isNotEmpty()) candidates.add(noHamza)
         }
         return candidates.toList()
     }
@@ -178,21 +233,37 @@ object ArabicNormalizer {
             .map { normalize(it) }
             .filter { it.isNotEmpty() }
 
+    /**
+     * Checks if a spoken Arabic token matches a target Quranic word with smart phonetic
+     * tolerance calibrated for real Arabic SpeechRecognizer transcripts.
+     */
     fun wordsMatch(spokenNormalized: String, targetCandidates: List<String>): Boolean {
         if (spokenNormalized.isEmpty() || targetCandidates.isEmpty()) return false
         val spokenFolded = foldPhoneticConfusables(spokenNormalized)
+        val spokenNoHamza = spokenFolded.replace("ء", "")
 
         for (candidate in targetCandidates) {
-            if (spokenNormalized == candidate) return true
-            val candidateFolded = foldPhoneticConfusables(candidate)
-            if (spokenFolded == candidateFolded) return true
+            val candFolded = foldPhoneticConfusables(candidate)
+            val candNoHamza = candFolded.replace("ء", "")
+            if (spokenNormalized == candidate || spokenFolded == candFolded || spokenNoHamza == candNoHamza) {
+                return true
+            }
 
-            val maxLen = maxOf(spokenNormalized.length, candidate.length)
-            val dist = levenshtein(spokenFolded, candidateFolded)
+            // Skeleton match ignoring weak long vowels (ا/و/ي) for words >= 4 chars
+            if (spokenNoHamza.length >= 3 && candNoHamza.length >= 3) {
+                val spokenSkel = spokenNoHamza.replace(Regex("[اوي]"), "")
+                val candSkel = candNoHamza.replace(Regex("[اوي]"), "")
+                if (spokenSkel.length >= 2 && spokenSkel == candSkel) {
+                    return true
+                }
+            }
+
+            val maxLen = maxOf(spokenNoHamza.length, candNoHamza.length)
+            val dist = levenshtein(spokenNoHamza, candNoHamza)
             val allowed = when {
                 maxLen <= 2 -> 0
-                maxLen <= 4 -> if (candidate.startsWith(spokenNormalized.first())) 1 else 0
-                maxLen <= 7 -> 1
+                maxLen <= 4 -> 1
+                maxLen <= 7 -> 2
                 else -> 2
             }
             if (dist <= allowed) return true
@@ -201,8 +272,7 @@ object ArabicNormalizer {
     }
 
     /**
-     * Classifies the recitation difference between expected Quranic word and spoken word,
-     * including letter substitution diffs, madd/elongation checks, and tashkeel guidance.
+     * Classifies a genuine skipped/mispronounced word for the Error Corrector.
      */
     fun analyzeWordDifference(expectedRaw: String, spokenRaw: String): ErrorAnalysis {
         val tashkeel = extractDiacritics(expectedRaw)
@@ -215,21 +285,19 @@ object ArabicNormalizer {
             } else ""
             return ErrorAnalysis(
                 category = ErrorCategory.SKIPPED,
-                explanationArabic = "تم تخطي الكلمة أثناء التلاوة$extraNote"
+                explanationArabic = "تم تخطي هذه الكلمة أثناء التلاوة$extraNote"
             )
         }
 
-        // Check madd / elongation letter difference (ا / و / ي / dagger alef)
         val expectedNoMadd = expectedNorm.replace(Regex("[اوي]"), "")
         val spokenNoMadd = spokenNorm.replace(Regex("[اوي]"), "")
         if (expectedNoMadd == spokenNoMadd && expectedNorm != spokenNorm) {
             return ErrorAnalysis(
                 category = ErrorCategory.HARAKAH_OR_MADD,
-                explanationArabic = "اختلاف في حروف المدّ أو التشكيل — اضبط ${tashkeel.describeArabic()} في «$expectedRaw»"
+                explanationArabic = "فرق في حروف المدّ أو التشكيل — اضبط ${tashkeel.describeArabic()} في «$expectedRaw»"
             )
         }
 
-        // Check letter-by-letter emphatic/interdental substitutions
         val minLen = min(expectedNorm.length, spokenNorm.length)
         for (i in 0 until minLen) {
             val eChar = expectedNorm[i]
@@ -245,7 +313,6 @@ object ArabicNormalizer {
             }
         }
 
-        // Check if expected word contains rich tashkeel/shaddah/madd and distance is small
         val dist = levenshtein(expectedNorm, spokenNorm)
         if (dist <= 2 && (tashkeel.hasShaddah || tashkeel.hasMadd || tashkeel.hasTanween)) {
             return ErrorAnalysis(
@@ -254,16 +321,9 @@ object ArabicNormalizer {
             )
         }
 
-        if (dist <= 1) {
-            return ErrorAnalysis(
-                category = ErrorCategory.NEAR_MISS,
-                explanationArabic = "نطق قريب جداً من «$expectedRaw» — راجع مخارج الحروف وتشكيلها: ${tashkeel.describeArabic()}"
-            )
-        }
-
         return ErrorAnalysis(
-            category = ErrorCategory.LETTER_SUBSTITUTION,
-            explanationArabic = "الكلمة المتوقعة «$expectedRaw» وليست «$spokenRaw» (التشكيل: ${tashkeel.describeArabic()})"
+            category = ErrorCategory.NEAR_MISS,
+            explanationArabic = "الكلمة المتوقعة «$expectedRaw» (${tashkeel.describeArabic()})"
         )
     }
 
@@ -277,6 +337,7 @@ object ArabicNormalizer {
                     'ث' -> 'س'
                     'ذ' -> 'ز'
                     'ظ' -> 'ض'
+                    'غ' -> 'ع'
                     'أ', 'إ', 'آ', 'ٱ' -> 'ا'
                     else -> ch
                 }

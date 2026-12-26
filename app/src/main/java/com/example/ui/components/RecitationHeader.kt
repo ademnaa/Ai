@@ -25,7 +25,6 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.LocalFireDepartment
-import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Spellcheck
 import androidx.compose.material.icons.rounded.ViewAgenda
@@ -43,7 +42,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,9 +53,14 @@ import com.example.data.model.RecitationMode
 import com.example.data.model.RecitationViewMode
 import com.example.data.model.SurahInfo
 
+/**
+ * Calm, minimalist Tarteel-inspired top header giving maximum vertical breathing room
+ * to the authentic Mushaf reading canvas.
+ */
 @Composable
 fun RecitationHeader(
     currentSurah: SurahInfo,
+    currentPage: Int,
     progress: UserProgressData,
     mode: RecitationMode,
     unresolvedMistakes: Int,
@@ -73,48 +76,48 @@ fun RecitationHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            // Compact Surah picker pill showing Surah name + Mushaf page number
             Surface(
                 onClick = onSelectSurahClick,
-                shape = RoundedCornerShape(16.dp),
+                shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                tonalElevation = 1.dp,
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .height(48.dp)
                     .testTag("surah_selector_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    modifier = Modifier.padding(start = 14.dp, end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoStories,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
-                    )
                     Text(
-                        text = "سورة ${currentSurah.nameArabic}",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = currentSurah.nameArabic,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Text(
+                        text = "• ص ${currentPage.toArabicDigits()}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = stringResource(R.string.cd_surah_selector),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -122,7 +125,6 @@ fun RecitationHeader(
             Spacer(modifier = Modifier.width(4.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Switch between Mushaf page view and Cards view
                 IconButton(
                     onClick = onToggleViewMode,
                     modifier = Modifier.testTag("view_mode_toggle_button")
@@ -143,7 +145,6 @@ fun RecitationHeader(
                     )
                 }
 
-                // Error Corrector & Tashkeel button with live badge
                 IconButton(
                     onClick = onOpenErrorCorrector,
                     modifier = Modifier.testTag("error_corrector_button")
@@ -160,7 +161,11 @@ fun RecitationHeader(
                         Icon(
                             imageVector = Icons.Rounded.Spellcheck,
                             contentDescription = "مصحّح الأخطاء والتشكيل",
-                            tint = MaterialTheme.colorScheme.secondary,
+                            tint = if (unresolvedMistakes > 0) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -180,117 +185,91 @@ fun RecitationHeader(
             }
         }
 
-        // Daily Progress + Streak chip in compact bar
-        DailyProgressBar(
-            dailyRead = progress.dailyAyahsRead,
-            dailyGoal = progress.dailyGoal,
-            streakDays = progress.streakDays,
-            xp = progress.xp,
-            onClick = onDailyGoalClick
-        )
+        // Sleek single-row control strip: Mode Toggle (left/start) + Compact Goal/Streak Pill (end)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CompactModeToggle(
+                selectedMode = mode,
+                onModeSelected = onModeChanged,
+                modifier = Modifier.weight(1f)
+            )
 
-        // Tracking / Memorization Mode Toggle
-        ModeSegmentedToggle(
-            selectedMode = mode,
-            onModeSelected = onModeChanged
-        )
+            CompactGoalChip(
+                dailyRead = progress.dailyAyahsRead,
+                dailyGoal = progress.dailyGoal,
+                streakDays = progress.streakDays,
+                onClick = onDailyGoalClick
+            )
+        }
     }
 }
 
 @Composable
-private fun DailyProgressBar(
+private fun CompactGoalChip(
     dailyRead: Int,
     dailyGoal: Int,
     streakDays: Int,
-    xp: Int,
     onClick: () -> Unit
 ) {
     val safeGoal = dailyGoal.coerceAtLeast(1)
-    val rawRatio = (dailyRead.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f)
-    val animatedRatio by animateFloatAsState(
-        targetValue = rawRatio,
+    val ratio by animateFloatAsState(
+        targetValue = (dailyRead.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f),
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 260f),
-        label = "daily_progress_anim"
+        label = "goal_ratio"
     )
-    val goalReached = dailyRead >= safeGoal
-
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
-            .fillMaxWidth()
+            .height(48.dp)
             .testTag("daily_goal_button")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = if (goalReached) {
-                            stringResource(R.string.daily_goal_reached)
-                        } else {
-                            stringResource(R.string.daily_progress_format, dailyRead, safeGoal)
-                        },
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = if (goalReached) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                if (streakDays > 0) {
+                    Icon(
+                        imageVector = Icons.Outlined.LocalFireDepartment,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(14.dp)
                     )
-                    if (streakDays > 0) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.LocalFireDepartment,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = streakDays.toArabicDigits(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                        }
-                    }
                 }
                 Text(
-                    text = "$xp XP",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.secondary
+                    text = "${dailyRead.toArabicDigits()}/${safeGoal.toArabicDigits()}",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = if (dailyRead >= safeGoal) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
                 )
             }
-
+            Spacer(modifier = Modifier.height(3.dp))
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
+                    .width(52.dp)
+                    .height(3.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainer)
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(animatedRatio)
+                        .fillMaxWidth(ratio)
                         .fillMaxHeight()
                         .clip(CircleShape)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.secondary
-                                )
-                            )
-                        )
+                        .background(MaterialTheme.colorScheme.primary)
                 )
             }
         }
@@ -298,21 +277,22 @@ private fun DailyProgressBar(
 }
 
 @Composable
-private fun ModeSegmentedToggle(
+private fun CompactModeToggle(
     selectedMode: RecitationMode,
-    onModeSelected: (RecitationMode) -> Unit
+    onModeSelected: (RecitationMode) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             ModeSegmentItem(
                 label = stringResource(R.string.mode_tracking),
@@ -345,19 +325,19 @@ private fun ModeSegmentItem(
 ) {
     val containerColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-        animationSpec = tween(220),
+        animationSpec = tween(200),
         label = "mode_bg"
     )
     val contentColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(220),
+        animationSpec = tween(200),
         label = "mode_fg"
     )
 
     Box(
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .height(42.dp)
+            .clip(CircleShape)
             .background(containerColor)
             .clickable(onClick = onClick)
             .testTag(testTag),
@@ -365,13 +345,13 @@ private fun ModeSegmentItem(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(16.dp)
             )
             Text(
                 text = label,

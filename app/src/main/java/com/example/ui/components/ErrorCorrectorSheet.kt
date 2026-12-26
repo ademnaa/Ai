@@ -66,6 +66,7 @@ fun ErrorCorrectorSheet(
     mistakes: List<RecitationMistake>,
     onResolveMistake: (String) -> Unit,
     onClearResolved: () -> Unit,
+    onClearAll: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -115,12 +116,20 @@ fun ErrorCorrectorSheet(
                         )
                     }
                 }
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (mistakes.isNotEmpty()) {
+                        TextButton(
+                            onClick = if (hasResolved) onClearResolved else onClearAll,
+                            modifier = Modifier.testTag("clear_mistakes_button")
+                        ) {
+                            Text(if (hasResolved) "مسح المصحح" else "مسح الكل")
+                        }
+                    }
                     if (hasResolved) {
-                        IconButton(onClick = onClearResolved) {
+                        IconButton(onClick = onClearAll) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteSweep,
-                                contentDescription = "مسح الأخطاء المصححة"
+                                contentDescription = "مسح كل الأخطاء"
                             )
                         }
                     }

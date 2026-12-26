@@ -74,14 +74,14 @@ fun BottomControlDock(
                 Brush.verticalGradient(
                     listOf(
                         Color.Transparent,
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.9f),
-                        MaterialTheme.colorScheme.background
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.96f)
                     )
                 )
             )
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Live speech feedback / subtle status bar
         AnimatedVisibility(
@@ -92,7 +92,7 @@ fun BottomControlDock(
             val containerColor = if (isErrorStatus && !isListening) {
                 MaterialTheme.colorScheme.tertiaryContainer
             } else {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
             }
             val contentColor = if (isErrorStatus && !isListening) {
                 MaterialTheme.colorScheme.onTertiaryContainer
@@ -106,13 +106,13 @@ fun BottomControlDock(
             }
 
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = CircleShape,
                 color = containerColor,
-                border = BorderStroke(1.dp, contentColor.copy(alpha = 0.16f)),
+                border = BorderStroke(1.dp, contentColor.copy(alpha = 0.14f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -147,13 +147,14 @@ fun BottomControlDock(
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                tonalElevation = 3.dp,
+                tonalElevation = 2.dp,
+                shadowElevation = 4.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(66.dp)
+                    .height(60.dp)
             ) {
                 Row(
                     modifier = Modifier

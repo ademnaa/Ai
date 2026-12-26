@@ -83,32 +83,32 @@ data class RecitationSemanticColors(
 
 private val LightSemanticColors = RecitationSemanticColors(
     matchedWord = EmeraldPrimaryLight,
-    matchedBg = EmeraldContainerLight.copy(alpha = 0.55f),
-    currentWordBg = GoldContainerLight.copy(alpha = 0.72f),
+    matchedBg = EmeraldContainerLight.copy(alpha = 0.42f),
+    currentWordBg = GoldContainerLight.copy(alpha = 0.85f),
     currentUnderline = GoldSecondaryLight,
     missedWord = TerracottaTertiaryLight,
-    missedBg = TerracottaContainerLight.copy(alpha = 0.9f),
+    missedBg = TerracottaContainerLight.copy(alpha = 0.88f),
     hintedWord = GoldSecondaryLight,
     hintedBg = GoldContainerLight.copy(alpha = 0.9f),
-    hiddenPill = Color(0xFFEAE3D2),
-    hiddenPillBorder = Color(0xFFD5CCB6),
+    hiddenPill = Color(0xFFEAE3D5),
+    hiddenPillBorder = Color(0xFFD7CEBC),
     cardBorder = HairlineBorderLight,
-    activeCardBorder = EmeraldPrimaryLight.copy(alpha = 0.55f)
+    activeCardBorder = EmeraldPrimaryLight.copy(alpha = 0.45f)
 )
 
 private val DarkSemanticColors = RecitationSemanticColors(
     matchedWord = EmeraldPrimaryDark,
-    matchedBg = EmeraldContainerDark.copy(alpha = 0.7f),
-    currentWordBg = GoldContainerDark.copy(alpha = 0.65f),
+    matchedBg = EmeraldContainerDark.copy(alpha = 0.55f),
+    currentWordBg = GoldContainerDark.copy(alpha = 0.72f),
     currentUnderline = GoldSecondaryDark,
     missedWord = TerracottaTertiaryDark,
     missedBg = TerracottaContainerDark.copy(alpha = 0.85f),
     hintedWord = GoldSecondaryDark,
     hintedBg = GoldContainerDark.copy(alpha = 0.85f),
-    hiddenPill = Color(0xFF1F332C),
-    hiddenPillBorder = Color(0xFF2D483F),
+    hiddenPill = Color(0xFF222A2E),
+    hiddenPillBorder = Color(0xFF313C42),
     cardBorder = HairlineBorderDark,
-    activeCardBorder = EmeraldPrimaryDark.copy(alpha = 0.6f)
+    activeCardBorder = EmeraldPrimaryDark.copy(alpha = 0.55f)
 )
 
 val LocalRecitationColors = staticCompositionLocalOf { LightSemanticColors }

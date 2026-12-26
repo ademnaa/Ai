@@ -123,11 +123,105 @@ class ArabicRecitationTest {
         val ayah = buildAyah(1, listOf("قُلْ", "هُوَ", "اللَّهُ", "أَحَدٌ"))
         val best = RecitationMatcher.pickBestTranscript(
             ayahs = listOf(ayah),
-            startCursor = WordCursor(0, 0),
-            candidates = listOf("كل هو الله واحد", "قل هو الله أحد"),
-            consumedOffset = 0
+            anchorCursor = WordCursor(0, 0),
+            candidates = listOf("كل هو الله واحد", "قل هو الله أحد")
         )
         assertEquals("قل هو الله أحد", best)
+    }
+
+    @Test
+    fun matcher_handlesJoinedAndSplitArabicWords() {
+        val ayah = buildAyah(1, listOf("يَا", "أَيُّهَا", "النَّاسُ"))
+        val result = RecitationMatcher.alignFromAnchor(
+            ayahs = listOf(ayah),
+            anchorCursor = WordCursor(0, 0),
+            spokenTokens = listOf("ياايها", "الناس"),
+            recordMistakes = true
+        )
+        assertTrue(result.ayahs[0].isCompleted)
+        assertTrue(result.detectedMistakes.isEmpty())
+        assertEquals(3, result.matchedWordCount)
+    }
+
+    @Test
+    fun matcher_ignoresNoiseWithoutInventingPhantomMistakes() {
+        val ayah = buildAyah(1, listOf("هَلْ", "أَتَاكَ", "حَدِيثُ", "الْغَاشِيَةِ"))
+        val result = RecitationMatcher.alignFromAnchor(
+            ayahs = listOf(ayah),
+            anchorCursor = WordCursor(0, 0),
+            spokenTokens = listOf("همم", "تشويش", "هل", "أتاك"),
+            recordMistakes = true
+        )
+        assertEquals(WordState.MATCHED, result.ayahs[0].words[0].state)
+        assertEquals(WordState.MATCHED, result.ayahs[0].words[1].state)
+        assertEquals(WordState.CURRENT, result.ayahs[0].words[2].state)
+        assertTrue(result.detectedMistakes.isEmpty())
+        assertEquals(0, result.missedWordCount)
+    }
+
+    @Test
+    fun matcher_realignsRevisedPartialFromAnchorWithoutDoubleAdvancing() {
+        val ayah = buildAyah(1, listOf("هَلْ", "أَتَاكَ", "حَدِيثُ", "الْغَاشِيَةِ"))
+        val base = listOf(ayah)
+        val anchor = WordCursor(0, 0)
+
+        // First partial mishears second word slightly
+        val partial1 = RecitationMatcher.alignFromAnchor(
+            ayahs = base,
+            anchorCursor = anchor,
+            spokenTokens = listOf("هل", "اتى"),
+            recordMistakes = false
+        )
+        assertEquals(WordState.MATCHED, partial1.ayahs[0].words[0].state)
+
+        // Revised final corrects and completes the verse from the SAME anchor
+        val finalResult = RecitationMatcher.alignFromAnchor(
+            ayahs = base,
+            anchorCursor = anchor,
+            spokenTokens = listOf("هل", "أتاك", "حديث", "الغاشية"),
+            recordMistakes = true
+        )
+        assertTrue(finalResult.ayahs[0].isCompleted)
+        assertEquals(4, finalResult.matchedWordCount)
+        assertTrue(finalResult.detectedMistakes.isEmpty())
+    }
+
+    @Test
+    fun matcher_autoResolvesMissedWordWhenRecitedAgain() {
+        val ayah = buildAyah(1, listOf("الْحَمْدُ", "لِلَّهِ", "رَبِّ", "الْعَالَمِينَ"))
+        val step1 = RecitationMatcher.alignFromAnchor(
+            ayahs = listOf(ayah),
+            anchorCursor = WordCursor(0, 0),
+            spokenTokens = listOf("الحمد", "رب"),
+            recordMistakes = true
+        )
+        assertEquals(WordState.MISSED, step1.ayahs[0].words[1].state)
+
+        val step2 = RecitationMatcher.alignFromAnchor(
+            ayahs = step1.ayahs,
+            anchorCursor = step1.cursor,
+            spokenTokens = listOf("لله"),
+            recordMistakes = true
+        )
+        assertEquals(WordState.MATCHED, step2.ayahs[0].words[1].state)
+        assertEquals(listOf(ayah.surahNumber to "لِلَّهِ"), step2.resolvedWords)
+    }
+
+    @Test
+    fun matcher_startsDirectlyAtRequestedSurahOnSharedPage() {
+        val alAlaEnd = buildAyah(19, listOf("صُحُفِ", "إِبْرَاهِيمَ", "وَمُوسَىٰ"), surahNumber = 87)
+        val ghashiyahStart = buildAyah(1, listOf("هَلْ", "أَتَاكَ", "حَدِيثُ", "الْغَاشِيَةِ"), surahNumber = 88)
+        val pageAyahs = listOf(alAlaEnd, ghashiyahStart)
+
+        val result = RecitationMatcher.alignFromAnchor(
+            ayahs = pageAyahs,
+            anchorCursor = WordCursor(1, 0),
+            spokenTokens = listOf("هل", "اتاك", "حديث", "الغاشية"),
+            recordMistakes = true
+        )
+        assertEquals(WordState.CURRENT, result.ayahs[0].words[0].state.let { if (it == WordState.PENDING) WordState.CURRENT else it })
+        assertTrue(result.ayahs[1].isCompleted)
+        assertTrue(result.detectedMistakes.isEmpty())
     }
 
     @Test
@@ -146,7 +240,7 @@ class ArabicRecitationTest {
         assertTrue(GamificationCatalog.buildBadges(progress).all { it.isUnlocked })
     }
 
-    private fun buildAyah(number: Int, words: List<String>): Ayah {
+    private fun buildAyah(number: Int, words: List<String>, surahNumber: Int = 1): Ayah {
         val ayahWords = words.mapIndexed { idx, w ->
             AyahWord(
                 index = idx,
@@ -155,6 +249,6 @@ class ArabicRecitationTest {
                 state = if (idx == 0) WordState.CURRENT else WordState.PENDING
             )
         }
-        return Ayah(number = number, text = words.joinToString(" "), words = ayahWords)
+        return Ayah(number = number, text = words.joinToString(" "), words = ayahWords, surahNumber = surahNumber)
     }
 }
