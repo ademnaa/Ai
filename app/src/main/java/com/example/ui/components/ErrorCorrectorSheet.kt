@@ -71,10 +71,12 @@ fun ErrorCorrectorSheet(
     onClearAll: () -> Unit,
     onListenMistakeAyah: (Int, String, Int) -> Unit = { _, _, _ -> },
     onPracticeMistakeAyah: (Int, Int) -> Unit = { _, _ -> },
+    onReportCorrectReading: (RecitationMistake) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedCategory by remember { mutableStateOf<ErrorCategory?>(null) }
+    var pendingConsentMistake by remember { mutableStateOf<RecitationMistake?>(null) }
 
     val filtered = remember(mistakes, selectedCategory) {
         if (selectedCategory == null) mistakes
@@ -264,6 +266,7 @@ fun ErrorCorrectorSheet(
                         MistakeCard(
                             mistake = mistake,
                             onResolve = { onResolveMistake(mistake.id) },
+                            onReportCorrect = { pendingConsentMistake = mistake },
                             onListen = {
                                 onListenMistakeAyah(mistake.surahNumber, mistake.surahName, mistake.ayahNumber)
                             },
@@ -277,12 +280,42 @@ fun ErrorCorrectorSheet(
             }
         }
     }
+
+    pendingConsentMistake?.let { mistake ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingConsentMistake = null },
+            title = { Text("حفظ العينة لتحسين الدقة") },
+            text = {
+                Text(
+                    text = "بإذنك الصريح، سيتم حفظ مرجع الكلمة «${mistake.expectedWord}» محلياً على جهازك فقط ضمن بنك العينات المصحّحة (Hard-Negative Bank) لتحسين التطابق واختبارات التراجع دون رفع أي صوت خارج الجهاز.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onReportCorrectReading(mistake)
+                        pendingConsentMistake = null
+                    },
+                    modifier = Modifier.testTag("confirm_hard_negative_consent_button")
+                ) {
+                    Text("أوافق، احفظ محلياً")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingConsentMistake = null }) {
+                    Text("إلغاء")
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun MistakeCard(
     mistake: RecitationMistake,
     onResolve: () -> Unit,
+    onReportCorrect: () -> Unit,
     onListen: () -> Unit,
     onPractice: () -> Unit
 ) {
@@ -389,32 +422,49 @@ private fun MistakeCard(
             )
 
             if (!mistake.resolved) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onListen) {
-                            Icon(
-                                imageVector = Icons.Rounded.Headphones,
-                                contentDescription = "الاستماع إلى الآية الصحيحة",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onListen) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Headphones,
+                                    contentDescription = "الاستماع إلى الآية الصحيحة",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(onClick = onPractice) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = "إعادة التسميع من هذه الآية",
+                                    tint = MaterialTheme.colorScheme.secondary
+                                )
+                            }
                         }
-                        IconButton(onClick = onPractice) {
-                            Icon(
-                                imageVector = Icons.Rounded.Mic,
-                                contentDescription = "إعادة التسميع من هذه الآية",
-                                tint = MaterialTheme.colorScheme.secondary
-                            )
+                        Button(
+                            onClick = onResolve,
+                            modifier = Modifier.testTag("resolve_mistake_button")
+                        ) {
+                            Text("تمّ التصحيح (+5 XP)")
                         }
                     }
-                    Button(
-                        onClick = onResolve,
-                        modifier = Modifier.testTag("resolve_mistake_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
                     ) {
-                        Text("تمّ التصحيح (+5 XP)")
+                        TextButton(
+                            onClick = onReportCorrect,
+                            modifier = Modifier.testTag("report_correct_reading_button")
+                        ) {
+                            Text(
+                                text = "قراءتي كانت صحيحة",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
                     }
                 }
             } else {

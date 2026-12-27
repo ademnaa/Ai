@@ -68,7 +68,8 @@ object ConstrainedQuranDecoder {
         asrConfidences: List<Float>,
         route: ActiveEngineRoute,
         precisionMode: RecitationPrecisionMode,
-        scope: ConstrainedDecodingScope
+        scope: ConstrainedDecodingScope,
+        voiceProfile: VoiceProfile? = null
     ): DecodedHypothesis {
         val cleanAlts = alternatives.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleanAlts.isEmpty()) {
@@ -89,6 +90,9 @@ object ConstrainedQuranDecoder {
             precisionMode == RecitationPrecisionMode.STRICT_TAJWEED -> 3
             else -> 5
         }
+
+        val anchorWordText = ayahs.getOrNull(anchorCursor.ayahIndex)
+            ?.words?.getOrNull(anchorCursor.wordIndex)?.text.orEmpty()
 
         for (i in 0 until cleanAlts.size.coerceAtMost(inspectLimit)) {
             val raw = cleanAlts[i]
@@ -113,6 +117,18 @@ object ConstrainedQuranDecoder {
                 lookaheadOverride = precisionMode.slidingWindowSize
             )
 
+            // Conservative user-profile rescoring bonus (returns 0f in STRICT_TAJWEED mode!)
+            val rescoreBonus = if (anchorWordText.isNotEmpty() && filteredTokens.isNotEmpty()) {
+                PhonemeCalibrationEngine.profileRescoreBonus(
+                    expectedWord = anchorWordText,
+                    heardWord = filteredTokens.first(),
+                    profile = voiceProfile,
+                    precisionMode = precisionMode
+                )
+            } else {
+                0f
+            }
+
             val asrConf = asrConfidences.getOrNull(i)?.takeIf { it > 0f } ?: (0.86f - (i * 0.06f)).coerceAtLeast(0.45f)
             val totalEval = (alignment.matchedWordCount + alignment.missedWordCount).coerceAtLeast(1)
             val seqRatio = alignment.matchedWordCount.toFloat() / totalEval.toFloat()
@@ -121,7 +137,8 @@ object ConstrainedQuranDecoder {
             val score = (alignment.matchedWordCount * 2.2f) -
                 (alignment.missedWordCount * (if (isOffline) 1.0f else 1.4f)) +
                 (asrConf * 2.5f) +
-                rankPrior -
+                rankPrior +
+                rescoreBonus -
                 (suppressedCount * 0.25f)
 
             if (score > bestScore) {

@@ -31,6 +31,14 @@ class VoiceCommandPipeline(
         noiseGate.setNoiseFilterEnabled(enabled)
     }
 
+    fun applyVoiceProfile(profile: VoiceProfile) {
+        if (profile.isCalibrated) {
+            noiseGate.applyCalibration(profile.vadNoiseThreshold, profile.wordPaddingMs)
+        } else {
+            noiseGate.applyCalibration(0.16f, 360L)
+        }
+    }
+
     fun setOfflineMode(offline: Boolean) {
         isOffline = offline
         if (offline && _pipelineState.value is VoicePipelineState.Idle) {

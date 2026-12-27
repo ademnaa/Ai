@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -77,6 +78,9 @@ fun OfflinePacksScreen(
     customQuranAsrUrl: String = "",
     onCycleEngineRoute: () -> Unit = {},
     onSaveCustomQuranAsrUrl: (String) -> Unit = {},
+    isVoiceCalibrated: Boolean = false,
+    voiceAccuracyPercent: Int = 0,
+    onOpenVoiceCalibration: () -> Unit = {},
     onSelectReciter: (String) -> Unit,
     onStartOrResume: (OfflinePackDescriptor) -> Unit,
     onPause: (String) -> Unit,
@@ -199,6 +203,28 @@ fun OfflinePacksScreen(
                             Spacer(modifier = Modifier.size(6.dp))
                             Text("خادم ASR")
                         }
+                    }
+
+                    Button(
+                        onClick = onOpenVoiceCalibration,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("open_voice_calibration_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            if (isVoiceCalibrated) {
+                                "معايرة الصوت والمخارج (${voiceAccuracyPercent.toArabicDigits()}%)"
+                            } else {
+                                "معايرة الصوت والمخارج (٦٠–١٢٠ ث)"
+                            }
+                        )
                     }
                 }
             }

@@ -366,6 +366,7 @@ fun WordHintDialog(
     target: HintTarget,
     onRevealWord: () -> Unit,
     onMarkMatched: () -> Unit,
+    onReportCorrectReading: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val firstLetter = remember(target.word.text) {
@@ -410,6 +411,18 @@ fun WordHintDialog(
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                     )
+                }
+                if (onReportCorrectReading != null && target.word.state == com.example.data.model.WordState.MISSED) {
+                    TextButton(
+                        onClick = onReportCorrectReading,
+                        modifier = Modifier.testTag("hint_report_correct_button")
+                    ) {
+                        Text(
+                            text = "قراءتي كانت صحيحة (حفظ للتحسين)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                 }
             }
         },

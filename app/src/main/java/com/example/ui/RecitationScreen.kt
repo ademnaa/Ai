@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -93,6 +94,7 @@ import com.example.ui.components.TafsirBottomSheet
 import com.example.data.model.StudyLibraryData
 import com.example.speech.VoiceCaptureMode
 import com.example.ui.components.RecitationTrainerSheet
+import com.example.ui.components.VoiceCalibrationSheet
 import com.example.ui.components.VoiceStatusAndSuggestionsBar
 import com.example.ui.components.WordHintDialog
 import com.example.ui.components.islamicMandalaBackground
@@ -558,7 +560,10 @@ fun RecitationScreen(
                             isOfflineRecognizerReady = state.isOfflineRecognizerReady,
                             hasLocalModelPack = state.hasLocalModelPack,
                             onCycleEngineRoute = viewModel::cycleEngineRoutePreference,
-                            onSaveCustomQuranAsrUrl = viewModel::setCustomQuranAsrUrl
+                            onSaveCustomQuranAsrUrl = viewModel::setCustomQuranAsrUrl,
+                            isVoiceCalibrated = state.voiceProfile.isCalibrated,
+                            voiceAccuracyPercent = state.voiceProfile.accuracyPercent,
+                            onOpenVoiceCalibration = viewModel::openVoiceCalibration
                         )
                     }
 
@@ -660,6 +665,7 @@ fun RecitationScreen(
             onPracticeMistakeAyah = { sNum, aNum ->
                 viewModel.practiceMistakeAyah(sNum, aNum)
             },
+            onReportCorrectReading = viewModel::reportMistakeAsCorrectReading,
             onDismiss = { showErrorCorrector = false }
         )
     }
@@ -730,7 +736,48 @@ fun RecitationScreen(
             target = target,
             onRevealWord = viewModel::revealHintedWord,
             onMarkMatched = viewModel::skipAndMarkWordMatched,
+            onReportCorrectReading = { viewModel.reportHintWordAsCorrectReading(target) },
             onDismiss = viewModel::dismissWordHint
+        )
+    }
+
+    if (state.showVoiceCalibration) {
+        VoiceCalibrationSheet(
+            profile = state.voiceProfile,
+            sessionState = state.calibrationState,
+            hardNegatives = state.hardNegatives,
+            currentSurahName = state.currentSurah.nameArabic,
+            onStartCalibration = {
+                val hasPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasPermission) {
+                    viewModel.startCalibrationSession()
+                } else {
+                    showMicRationale = true
+                }
+            },
+            onRecordPrompt = viewModel::recordCalibrationPrompt,
+            onStopListeningPrompt = viewModel::stopListeningCalibrationPrompt,
+            onNextPrompt = viewModel::nextCalibrationPrompt,
+            onSkipPrompt = viewModel::skipCalibrationPrompt,
+            onFinishEarly = viewModel::finishCalibrationSession,
+            onResetProfile = viewModel::resetVoiceProfile,
+            onExportBundle = {
+                viewModel.exportVoiceProfileJson { json ->
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_SUBJECT, "WaRattil Voice Profile")
+                        putExtra(Intent.EXTRA_TEXT, json)
+                    }
+                    runCatching {
+                        context.startActivity(Intent.createChooser(shareIntent, "تصدير ملف المعايرة الصوتية"))
+                    }
+                }
+            },
+            onClearHardNegatives = viewModel::clearHardNegatives,
+            onDismiss = viewModel::dismissVoiceCalibration
         )
     }
 

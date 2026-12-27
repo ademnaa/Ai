@@ -16,6 +16,8 @@ class VadNoiseGate(
     private val duplicateCooldownMs: Long = 1400L
 ) {
     private var noiseFloor = 0.10f
+    private var calibratedFloorThreshold = absoluteFloorMinimum
+    private var calibratedHangoverMs = hangoverMs
     private var isSpeechActive = false
     private var speechStartMs = 0L
     private var lastVoiceMs = 0L
@@ -27,6 +29,13 @@ class VadNoiseGate(
     fun setNoiseFilterEnabled(isEnabled: Boolean) {
         enabled = isEnabled
     }
+
+    fun applyCalibration(noiseThreshold: Float, wordPaddingMs: Long) {
+        calibratedFloorThreshold = noiseThreshold.coerceIn(0.12f, 0.45f)
+        calibratedHangoverMs = wordPaddingMs.coerceIn(280L, 700L)
+    }
+
+    fun currentThreshold(): Float = max(calibratedFloorThreshold, noiseFloor + minSpeechEnergyDelta)
 
     fun reset() {
         noiseFloor = 0.10f
@@ -48,7 +57,7 @@ class VadNoiseGate(
             return isSpeechActive
         }
 
-        val threshold = max(absoluteFloorMinimum, noiseFloor + minSpeechEnergyDelta)
+        val threshold = currentThreshold()
         if (level >= threshold) {
             if (!isSpeechActive) {
                 speechStartMs = timestampMs
@@ -58,7 +67,7 @@ class VadNoiseGate(
         } else {
             // Slowly adapt ambient noise floor when speech is not active
             noiseFloor = min(0.45f, (noiseFloor * 0.90f) + (level * 0.10f))
-            if (isSpeechActive && (timestampMs - lastVoiceMs) > hangoverMs) {
+            if (isSpeechActive && (timestampMs - lastVoiceMs) > calibratedHangoverMs) {
                 isSpeechActive = false
             }
         }

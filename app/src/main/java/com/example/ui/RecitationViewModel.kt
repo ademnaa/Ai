@@ -33,6 +33,7 @@ import com.example.data.repository.QuranRepository
 import com.example.notifications.ReminderScheduler
 import com.example.data.local.OfflinePackManager
 import com.example.data.local.StudyLibraryStore
+import com.example.data.local.VoiceProfileStore
 import com.example.data.model.AudioClipEntry
 import com.example.data.model.BookmarkEntry
 import com.example.data.model.BookmarkFolder
@@ -42,13 +43,18 @@ import com.example.data.model.StorageSummary
 import com.example.data.model.StudyLibraryData
 import com.example.speech.ActiveEngineRoute
 import com.example.speech.ArabicNormalizer
+import com.example.speech.CalibrationPrompt
+import com.example.speech.CalibrationSessionState
+import com.example.speech.CalibrationTrialResult
 import com.example.speech.CommandCandidate
 import com.example.speech.ConstrainedQuranDecoder
 import com.example.speech.CustomQuranAsrHttpClient
 import com.example.speech.EngineRoutePreference
+import com.example.speech.HardNegativeSample
 import com.example.speech.HybridEngineState
 import com.example.speech.HybridVoiceRouter
 import com.example.speech.NetworkHealthSnapshot
+import com.example.speech.PhonemeCalibrationEngine
 import com.example.speech.RawSpeechUtterance
 import com.example.speech.RecitationMatcher
 import com.example.speech.RecitationPrecisionMode
@@ -59,8 +65,11 @@ import com.example.speech.VoiceCommand
 import com.example.speech.VoiceCommandPipeline
 import com.example.speech.VoiceDecision
 import com.example.speech.VoicePipelineState
+import com.example.speech.VoiceProfile
 import com.example.speech.WordCursor
 import java.io.File
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -151,7 +160,12 @@ data class RecitationUiState(
     val constrainedVocabCount: Int = 0,
     val hasLocalModelPack: Boolean = false,
     val isNetworkAvailable: Boolean = true,
-    val isOfflineRecognizerReady: Boolean = true
+    val isOfflineRecognizerReady: Boolean = true,
+    // Voice & Phoneme Calibration + Hard-Negative Bank
+    val voiceProfile: VoiceProfile = VoiceProfile(),
+    val hardNegatives: List<HardNegativeSample> = emptyList(),
+    val showVoiceCalibration: Boolean = false,
+    val calibrationState: CalibrationSessionState = CalibrationSessionState.Idle
 ) {
     val unresolvedMistakeCount: Int get() = mistakes.count { !it.resolved }
 }
@@ -168,6 +182,7 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     private val customQuranAsrClient = CustomQuranAsrHttpClient { _uiState.value.progress.customQuranAsrUrl }
     private val studyStore = StudyLibraryStore(application)
     private val offlinePackManager = OfflinePackManager(application)
+    private val voiceProfileStore = VoiceProfileStore(application)
 
     private val _uiState = MutableStateFlow(RecitationUiState())
     val uiState: StateFlow<RecitationUiState> = _uiState.asStateFlow()
@@ -177,6 +192,15 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     private val sessionCompletedAyahKeys = mutableSetOf<String>()
     private var lastSyncedCityAndMethod: Pair<String, String>? = null
     private var lastOfflineReciterId: String? = null
+
+    // Calibration session scratch state
+    private var calibrationPrompts: List<CalibrationPrompt> = emptyList()
+    private var calibrationIndex: Int = 0
+    private val calibrationTrials = mutableListOf<CalibrationTrialResult>()
+    private val calibrationNoiseSamples = mutableListOf<Float>()
+    private var calibrationAmbientFloor: Float = 0.10f
+    private var calibrationPeakRms: Float = 0f
+    private var noiseFloorJob: Job? = null
 
     private val speechManager = SpeechRecognitionManager(application) { event ->
         handleSpeechEvent(event)
@@ -276,6 +300,12 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val savedMistakes = mistakeStore.loadMistakes()
             _uiState.update { it.copy(mistakes = savedMistakes) }
+        }
+        viewModelScope.launch {
+            val profile = voiceProfileStore.loadProfile()
+            val hardNegs = voiceProfileStore.loadHardNegatives()
+            voicePipeline.applyVoiceProfile(profile)
+            _uiState.update { it.copy(voiceProfile = profile, hardNegatives = hardNegs) }
         }
         viewModelScope.launch {
             val initialProgress = preferences.progressFlow.first()
@@ -1536,6 +1566,13 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun handleSpeechEvent(event: SpeechEvent) {
         val nowMs = System.currentTimeMillis()
+        // Intercept audio events cleanly while the Voice & Phoneme Calibration wizard is active
+        if (_uiState.value.showVoiceCalibration &&
+            (_uiState.value.calibrationState is CalibrationSessionState.MeasuringNoiseFloor ||
+                _uiState.value.calibrationState is CalibrationSessionState.ListeningPrompt)
+        ) {
+            if (handleCalibrationSpeechEvent(event, nowMs)) return
+        }
         when (event) {
             is SpeechEvent.Ready -> {
                 snapshotAnchorFromCurrentState()
@@ -1747,7 +1784,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             asrConfidences = asrConfidences,
             route = activeRoute,
             precisionMode = precisionMode,
-            scope = scope
+            scope = scope,
+            voiceProfile = state.voiceProfile
         )
         if (hypothesis.tokens.isEmpty()) return
 
@@ -1970,8 +2008,369 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    // --- Voice & Phoneme Calibration Session & Hard-Negative Bank ---
+
+    fun openVoiceCalibration() {
+        if (_uiState.value.isListening) {
+            stopListening()
+        }
+        _uiState.update {
+            it.copy(
+                showVoiceCalibration = true,
+                calibrationState = CalibrationSessionState.Idle
+            )
+        }
+    }
+
+    fun dismissVoiceCalibration() {
+        noiseFloorJob?.cancel()
+        noiseFloorJob = null
+        speechManager.stopListening()
+        _uiState.update {
+            it.copy(
+                showVoiceCalibration = false,
+                calibrationState = CalibrationSessionState.Idle
+            )
+        }
+    }
+
+    fun startCalibrationSession() {
+        noiseFloorJob?.cancel()
+        speechManager.stopListening()
+        val state = _uiState.value
+        calibrationPrompts = PhonemeCalibrationEngine.buildDrillPack(
+            surahNameArabic = state.currentSurah.nameArabic,
+            activeAyahs = state.ayahs
+        )
+        calibrationIndex = 0
+        calibrationTrials.clear()
+        calibrationNoiseSamples.clear()
+        calibrationAmbientFloor = 0.10f
+        calibrationPeakRms = 0f
+
+        _uiState.update {
+            it.copy(calibrationState = CalibrationSessionState.MeasuringNoiseFloor(0.05f, 0.0f))
+        }
+        val useOffline = hybridRouter.activeRoute.value == ActiveEngineRoute.OFFLINE
+        speechManager.startListening(useOffline = useOffline)
+
+        noiseFloorJob = viewModelScope.launch {
+            val steps = 10
+            val stepDelayMs = 240L
+            for (i in 1..steps) {
+                delay(stepDelayMs)
+                val avgFloor = if (calibrationNoiseSamples.isNotEmpty()) {
+                    calibrationNoiseSamples.average().toFloat().coerceIn(0f, 1f)
+                } else {
+                    0.08f
+                }
+                calibrationAmbientFloor = avgFloor
+                _uiState.update {
+                    it.copy(
+                        calibrationState = CalibrationSessionState.MeasuringNoiseFloor(
+                            progress = i.toFloat() / steps.toFloat(),
+                            measuredFloorRms = avgFloor
+                        )
+                    )
+                }
+            }
+            speechManager.stopListening()
+            val first = calibrationPrompts.firstOrNull()
+            if (first != null) {
+                _uiState.update {
+                    it.copy(
+                        calibrationState = CalibrationSessionState.PromptReady(
+                            promptIndex = 0,
+                            totalPrompts = calibrationPrompts.size,
+                            prompt = first
+                        )
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(calibrationState = CalibrationSessionState.Idle) }
+            }
+        }
+    }
+
+    fun recordCalibrationPrompt() {
+        val prompt = calibrationPrompts.getOrNull(calibrationIndex) ?: return
+        calibrationPeakRms = 0f
+        _uiState.update {
+            it.copy(
+                calibrationState = CalibrationSessionState.ListeningPrompt(
+                    promptIndex = calibrationIndex,
+                    totalPrompts = calibrationPrompts.size,
+                    prompt = prompt,
+                    liveRms = 0f
+                )
+            )
+        }
+        val useOffline = hybridRouter.activeRoute.value == ActiveEngineRoute.OFFLINE
+        speechManager.startListening(useOffline = useOffline)
+    }
+
+    fun stopListeningCalibrationPrompt() {
+        speechManager.stopListening()
+        val cur = _uiState.value.calibrationState
+        if (cur is CalibrationSessionState.ListeningPrompt) {
+            _uiState.update {
+                it.copy(
+                    calibrationState = CalibrationSessionState.PromptReady(
+                        promptIndex = cur.promptIndex,
+                        totalPrompts = cur.totalPrompts,
+                        prompt = cur.prompt
+                    )
+                )
+            }
+        }
+    }
+
+    fun nextCalibrationPrompt() {
+        speechManager.stopListening()
+        val nextIdx = calibrationIndex + 1
+        if (nextIdx >= calibrationPrompts.size) {
+            finishCalibrationSession()
+        } else {
+            calibrationIndex = nextIdx
+            _uiState.update {
+                it.copy(
+                    calibrationState = CalibrationSessionState.PromptReady(
+                        promptIndex = calibrationIndex,
+                        totalPrompts = calibrationPrompts.size,
+                        prompt = calibrationPrompts[calibrationIndex]
+                    )
+                )
+            }
+        }
+    }
+
+    fun skipCalibrationPrompt() {
+        nextCalibrationPrompt()
+    }
+
+    fun finishCalibrationSession() {
+        noiseFloorJob?.cancel()
+        speechManager.stopListening()
+        val state = _uiState.value
+        val newProfile = PhonemeCalibrationEngine.computeVoiceProfile(
+            trials = calibrationTrials.toList(),
+            hardNegatives = state.hardNegatives,
+            surahNumber = state.currentSurah.number,
+            nowMs = System.currentTimeMillis()
+        )
+        voicePipeline.applyVoiceProfile(newProfile)
+        viewModelScope.launch {
+            voiceProfileStore.saveProfile(newProfile)
+        }
+        _uiState.update {
+            it.copy(
+                voiceProfile = newProfile,
+                calibrationState = CalibrationSessionState.Completed(
+                    profile = newProfile,
+                    trials = calibrationTrials.toList()
+                )
+            )
+        }
+    }
+
+    private fun handleCalibrationSpeechEvent(event: SpeechEvent, nowMs: Long): Boolean {
+        val calState = _uiState.value.calibrationState
+        when (calState) {
+            is CalibrationSessionState.MeasuringNoiseFloor -> {
+                if (event is SpeechEvent.RmsChanged) {
+                    calibrationNoiseSamples.add(event.normalizedLevel)
+                    val avg = calibrationNoiseSamples.average().toFloat().coerceIn(0f, 1f)
+                    calibrationAmbientFloor = avg
+                    _uiState.update {
+                        it.copy(calibrationState = calState.copy(measuredFloorRms = avg))
+                    }
+                }
+                return true
+            }
+
+            is CalibrationSessionState.ListeningPrompt -> {
+                return when (event) {
+                    is SpeechEvent.RmsChanged -> {
+                        calibrationPeakRms = maxOf(calibrationPeakRms, event.normalizedLevel)
+                        _uiState.update {
+                            it.copy(calibrationState = calState.copy(liveRms = event.normalizedLevel))
+                        }
+                        true
+                    }
+                    is SpeechEvent.FinalAlternatives -> {
+                        speechManager.stopListening()
+                        val trial = PhonemeCalibrationEngine.evaluateTrial(
+                            prompt = calState.prompt,
+                            heardAlternatives = event.candidates,
+                            ambientRms = calibrationAmbientFloor,
+                            peakRms = maxOf(calibrationPeakRms, calibrationAmbientFloor + 0.12f),
+                            timestampMs = nowMs
+                        )
+                        calibrationTrials.removeAll { it.promptId == trial.promptId }
+                        calibrationTrials.add(trial)
+                        _uiState.update {
+                            it.copy(
+                                calibrationState = CalibrationSessionState.TrialFeedback(
+                                    promptIndex = calState.promptIndex,
+                                    totalPrompts = calState.totalPrompts,
+                                    result = trial
+                                )
+                            )
+                        }
+                        true
+                    }
+                    is SpeechEvent.Error -> {
+                        speechManager.stopListening()
+                        _uiState.update {
+                            it.copy(
+                                calibrationState = CalibrationSessionState.PromptReady(
+                                    promptIndex = calState.promptIndex,
+                                    totalPrompts = calState.totalPrompts,
+                                    prompt = calState.prompt
+                                ),
+                                statusMessage = "لم يُلتقط صوت واضح — أعد المحاولة",
+                                isErrorStatus = false
+                            )
+                        }
+                        true
+                    }
+                    is SpeechEvent.NetworkAvailabilityChanged -> false
+                    else -> true
+                }
+            }
+
+            else -> return false
+        }
+    }
+
+    fun resetVoiceProfile() {
+        viewModelScope.launch {
+            val reset = voiceProfileStore.resetProfile()
+            voicePipeline.applyVoiceProfile(reset)
+            _uiState.update {
+                it.copy(
+                    voiceProfile = reset,
+                    calibrationState = CalibrationSessionState.Idle,
+                    statusMessage = "تم تصفير ملف المعايرة الصوتية",
+                    isErrorStatus = false
+                )
+            }
+        }
+    }
+
+    fun exportVoiceProfileJson(onReady: (String) -> Unit) {
+        val state = _uiState.value
+        onReady(voiceProfileStore.exportBundleJson(state.voiceProfile, state.hardNegatives))
+    }
+
+    fun importVoiceProfileJson(json: String, onResult: (Boolean) -> Unit) {
+        val parsed = voiceProfileStore.importProfileFromJson(json)
+        val profile = parsed.getOrNull()
+        if (profile == null) {
+            onResult(false)
+            return
+        }
+        voicePipeline.applyVoiceProfile(profile)
+        viewModelScope.launch {
+            voiceProfileStore.saveProfile(profile)
+            _uiState.update {
+                it.copy(
+                    voiceProfile = profile,
+                    statusMessage = "تم استيراد ملف المعايرة الصوتية بنجاح",
+                    isErrorStatus = false
+                )
+            }
+            onResult(true)
+        }
+    }
+
+    fun clearHardNegatives() {
+        viewModelScope.launch {
+            voiceProfileStore.clearHardNegatives()
+            val updatedProfile = _uiState.value.voiceProfile.copy(pairHardNegativeCounts = emptyMap())
+            if (updatedProfile.isCalibrated) {
+                voiceProfileStore.saveProfile(updatedProfile)
+            }
+            _uiState.update {
+                it.copy(
+                    hardNegatives = emptyList(),
+                    voiceProfile = updatedProfile,
+                    statusMessage = "تم مسح بنك العينات المصحّحة",
+                    isErrorStatus = false
+                )
+            }
+        }
+    }
+
+    fun reportMistakeAsCorrectReading(mistake: RecitationMistake) {
+        saveHardNegativeSample(
+            surahNumber = mistake.surahNumber,
+            surahName = mistake.surahName,
+            ayahNumber = mistake.ayahNumber,
+            expectedWord = mistake.expectedWord,
+            heardWord = mistake.spokenWord
+        )
+        resolveMistake(mistake.id)
+    }
+
+    fun reportHintWordAsCorrectReading(target: HintTarget) {
+        val state = _uiState.value
+        val ayah = state.ayahs.getOrNull(target.ayahIndex) ?: return
+        saveHardNegativeSample(
+            surahNumber = ayah.surahNumber,
+            surahName = state.currentSurah.nameArabic,
+            ayahNumber = ayah.number,
+            expectedWord = target.word.text,
+            heardWord = state.liveTranscript.take(40)
+        )
+        skipAndMarkWordMatched()
+    }
+
+    private fun saveHardNegativeSample(
+        surahNumber: Int,
+        surahName: String,
+        ayahNumber: Int,
+        expectedWord: String,
+        heardWord: String
+    ) {
+        val pairKey = PhonemeCalibrationEngine.detectConfusionPair(expectedWord, heardWord)
+            ?: "USER_CONFIRMED_CORRECT"
+        val entry = HardNegativeSample(
+            id = UUID.randomUUID().toString(),
+            surahNumber = surahNumber,
+            surahName = surahName,
+            ayahNumber = ayahNumber,
+            expectedWord = expectedWord,
+            heardWord = heardWord,
+            confusionPairKey = pairKey,
+            timestampMs = System.currentTimeMillis(),
+            consentGiven = true
+        )
+        val updatedList = (listOf(entry) + _uiState.value.hardNegatives).take(200)
+        val hnCounts = updatedList
+            .filter { it.confusionPairKey.isNotBlank() }
+            .groupingBy { it.confusionPairKey }
+            .eachCount()
+        val updatedProfile = _uiState.value.voiceProfile.copy(pairHardNegativeCounts = hnCounts)
+        viewModelScope.launch {
+            voiceProfileStore.saveHardNegatives(updatedList)
+            if (updatedProfile.isCalibrated) {
+                voiceProfileStore.saveProfile(updatedProfile)
+            }
+        }
+        _uiState.update {
+            it.copy(
+                hardNegatives = updatedList,
+                voiceProfile = updatedProfile,
+                statusMessage = "تم حفظ العينة بإذنك في بنك المعايرة لتحسين الدقة",
+                isErrorStatus = false
+            )
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        noiseFloorJob?.cancel()
         speechManager.destroy()
         audioPlayer.release()
     }

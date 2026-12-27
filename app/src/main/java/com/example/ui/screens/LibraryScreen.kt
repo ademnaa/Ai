@@ -156,6 +156,9 @@ fun LibraryScreen(
     hasLocalModelPack: Boolean = false,
     onCycleEngineRoute: () -> Unit = {},
     onSaveCustomQuranAsrUrl: (String) -> Unit = {},
+    isVoiceCalibrated: Boolean = false,
+    voiceAccuracyPercent: Int = 0,
+    onOpenVoiceCalibration: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var destination by remember { mutableStateOf(LibraryDestination.HOME) }
@@ -277,6 +280,9 @@ fun LibraryScreen(
                 customQuranAsrUrl = progress.customQuranAsrUrl,
                 onCycleEngineRoute = onCycleEngineRoute,
                 onSaveCustomQuranAsrUrl = onSaveCustomQuranAsrUrl,
+                isVoiceCalibrated = isVoiceCalibrated,
+                voiceAccuracyPercent = voiceAccuracyPercent,
+                onOpenVoiceCalibration = onOpenVoiceCalibration,
                 onSelectReciter = onSelectReciter,
                 onStartOrResume = onStartOrResumePack,
                 onPause = onPausePack,
