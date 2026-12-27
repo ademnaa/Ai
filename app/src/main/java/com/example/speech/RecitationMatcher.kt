@@ -25,7 +25,8 @@ data class MatchUpdateResult(
     val matchedWordCount: Int,
     val missedWordCount: Int,
     val detectedMistakes: List<DetectedMistake> = emptyList(),
-    val resolvedWords: List<Pair<Int, String>> = emptyList() // (surahNumber, expectedWord)
+    val resolvedWords: List<Pair<Int, String>> = emptyList(), // (surahNumber, expectedWord)
+    val alignmentConfidence: Float = 0f
 )
 
 /**
@@ -105,10 +106,11 @@ object RecitationMatcher {
         anchorCursor: WordCursor,
         spokenTokens: List<String>,
         recordMistakes: Boolean,
-        strictnessLevel: Int = 0
+        strictnessLevel: Int = 0,
+        lookaheadOverride: Int? = null
     ): MatchUpdateResult {
         if (ayahs.isEmpty() || spokenTokens.isEmpty()) {
-            return MatchUpdateResult(ayahs, anchorCursor, emptyList(), 0, 0)
+            return MatchUpdateResult(ayahs, anchorCursor, emptyList(), 0, 0, alignmentConfidence = 0f)
         }
 
         val mutableAyahs = ayahs.map { ayah ->
@@ -215,12 +217,12 @@ object RecitationMatcher {
                 continue
             }
 
-            // 5. Lookahead recovery — flag skipped or substituted words accurately
-            val window = if (recordMistakes) FINAL_LOOKAHEAD_WINDOW else LOOKAHEAD_WINDOW
+            // 5. Lookahead recovery — interim results NEVER paint words red (MISSED); only final sliding-window commits judge errors!
+            val window = lookaheadOverride?.coerceIn(3, 5)
+                ?: if (recordMistakes) FINAL_LOOKAHEAD_WINDOW else LOOKAHEAD_WINDOW
             val lookaheadMatch = findLookaheadMatch(mutableAyahs, ayahIdx, wordIdx, token, window, strictnessLevel)
             if (lookaheadMatch != null) {
-                val skipSteps = countWordsBetween(mutableAyahs, WordCursor(ayahIdx, wordIdx), lookaheadMatch)
-                if (recordMistakes || skipSteps == 1) {
+                if (recordMistakes) {
                     var scanAyah = ayahIdx
                     var scanWord = wordIdx
                     var unmatchedIdx = 0
@@ -232,21 +234,19 @@ object RecitationMatcher {
                         if (skippedWord.state == WordState.PENDING || skippedWord.state == WordState.CURRENT) {
                             setWordState(mutableAyahs, scanAyah, scanWord, WordState.MISSED)
                             missedCount++
-                            if (recordMistakes) {
-                                val spokenSub = pendingUnmatched.getOrNull(unmatchedIdx).orEmpty()
-                                unmatchedIdx++
-                                val analysis = ArabicNormalizer.analyzeWordDifference(skippedWord.text, spokenSub)
-                                mistakes.add(
-                                    DetectedMistake(
-                                        surahNumber = skippedAyah.surahNumber,
-                                        ayahNumber = skippedAyah.number,
-                                        expectedWord = skippedWord.text,
-                                        spokenWord = spokenSub.ifBlank { "—" },
-                                        category = analysis.category,
-                                        explanationArabic = analysis.explanationArabic
-                                    )
+                            val spokenSub = pendingUnmatched.getOrNull(unmatchedIdx).orEmpty()
+                            unmatchedIdx++
+                            val analysis = ArabicNormalizer.analyzeWordDifference(skippedWord.text, spokenSub)
+                            mistakes.add(
+                                DetectedMistake(
+                                    surahNumber = skippedAyah.surahNumber,
+                                    ayahNumber = skippedAyah.number,
+                                    expectedWord = skippedWord.text,
+                                    spokenWord = spokenSub.ifBlank { "—" },
+                                    category = analysis.category,
+                                    explanationArabic = analysis.explanationArabic
                                 )
-                            }
+                            )
                         }
                         scanWord++
                         if (scanWord >= mutableAyahs[scanAyah].words.size) {
@@ -254,6 +254,19 @@ object RecitationMatcher {
                             scanWord = 0
                         }
                     }
+                    pendingUnmatched.clear()
+                    markMatched(mutableAyahs, lookaheadMatch.ayahIndex, lookaheadMatch.wordIndex, resolvedWords)
+                    matchedCount++
+                    val next = advanceCursor(
+                        mutableAyahs,
+                        lookaheadMatch.ayahIndex,
+                        lookaheadMatch.wordIndex,
+                        completedAyahs
+                    )
+                    ayahIdx = next.ayahIndex
+                    wordIdx = next.wordIndex
+                } else {
+                    // Provisional live interim tracking: keep cursor moving cleanly without red false positives
                     pendingUnmatched.clear()
                     markMatched(mutableAyahs, lookaheadMatch.ayahIndex, lookaheadMatch.wordIndex, resolvedWords)
                     matchedCount++
@@ -319,6 +332,9 @@ object RecitationMatcher {
             }
         }
 
+        val totalEvaluated = (matchedCount + missedCount).coerceAtLeast(1)
+        val confidence = if (matchedCount == 0 && missedCount == 0) 0f else (matchedCount.toFloat() / totalEvaluated.toFloat()).coerceIn(0f, 1f)
+
         val finalAyahs = mutableAyahs.map { it.copy(words = it.words.toList()) }
         return MatchUpdateResult(
             ayahs = finalAyahs,
@@ -327,7 +343,8 @@ object RecitationMatcher {
             matchedWordCount = matchedCount,
             missedWordCount = missedCount,
             detectedMistakes = mistakes,
-            resolvedWords = resolvedWords.distinct()
+            resolvedWords = resolvedWords.distinct(),
+            alignmentConfidence = confidence
         )
     }
 

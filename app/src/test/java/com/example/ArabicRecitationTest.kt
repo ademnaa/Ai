@@ -66,7 +66,7 @@ class ArabicRecitationTest {
             ayahs = listOf(ayah),
             startCursor = WordCursor(0, 0),
             spokenTokens = listOf("الحمد", "رب"),
-            isFinalUtterance = false
+            isFinalUtterance = true
         )
 
         assertEquals(WordState.MATCHED, result.ayahs[0].words[0].state)
@@ -82,13 +82,13 @@ class ArabicRecitationTest {
             ayahs = listOf(ayah),
             startCursor = WordCursor(0, 0),
             spokenTokens = listOf("الحمد", "رب"),
-            isFinalUtterance = false
+            isFinalUtterance = true
         )
         val step2 = RecitationMatcher.matchTokens(
             ayahs = step1.ayahs,
             startCursor = step1.cursor,
             spokenTokens = listOf("لله"),
-            isFinalUtterance = false
+            isFinalUtterance = true
         )
 
         assertEquals(WordState.MATCHED, step2.ayahs[0].words[1].state)

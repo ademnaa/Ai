@@ -344,6 +344,7 @@ private fun RecitationWordChip(
 
     val isHidden = mode == RecitationMode.MEMORIZATION &&
         (word.state == WordState.PENDING || word.state == WordState.CURRENT)
+    val isCurrentHidden = isHidden && word.state == WordState.CURRENT && isActiveAyah
 
     val textColor by animateColorAsState(
         targetValue = when (word.state) {
@@ -359,7 +360,7 @@ private fun RecitationWordChip(
 
     val bgColor by animateColorAsState(
         targetValue = when {
-            isHidden && word.state == WordState.CURRENT -> semantic.currentWordBg.copy(alpha = 0.25f)
+            isCurrentHidden -> semantic.currentWordBg.copy(alpha = 0.16f)
             isHidden -> Color.Transparent
             word.state == WordState.MATCHED -> semantic.matchedBg
             word.state == WordState.MISSED -> semantic.missedBg
@@ -375,8 +376,9 @@ private fun RecitationWordChip(
 
     val underlineColor = when {
         word.state == WordState.MISSED -> semantic.missedWord
-        isHidden && word.state == WordState.CURRENT -> semantic.currentUnderline
-        isHidden -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+        isCurrentHidden -> semantic.currentUnderline
+        isHidden && isActiveAyah -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)
+        isHidden -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         word.state == WordState.CURRENT && isActiveAyah -> semantic.currentUnderline
         else -> Color.Transparent
     }
@@ -389,8 +391,8 @@ private fun RecitationWordChip(
                 if (underlineColor != Color.Transparent) {
                     val strokePx = when {
                         word.state == WordState.MISSED -> 2.2.dp.toPx()
-                        word.state == WordState.CURRENT -> 2.4.dp.toPx()
-                        else -> 1.6.dp.toPx()
+                        word.state == WordState.CURRENT && isActiveAyah -> 2.4.dp.toPx()
+                        else -> 1.3.dp.toPx()
                     }
                     val y = if (isHidden) size.height * 0.78f else size.height - 2.dp.toPx()
                     drawLine(
@@ -419,7 +421,11 @@ private fun RecitationWordChip(
             fontSize = fontSizeSp.sp,
             lineHeight = (fontSizeSp * 1.65f).sp,
             color = textColor,
-            modifier = if (isHidden) Modifier.alpha(0f) else Modifier
+            modifier = when {
+                isCurrentHidden -> Modifier.alpha(0.08f)
+                isHidden -> Modifier.alpha(0f)
+                else -> Modifier
+            }
         )
     }
 }

@@ -226,11 +226,14 @@ object ArabicNormalizer {
         return cleaned.firstOrNull { it in '\u0621'..'\u064A' }?.toString() ?: word.take(1)
     }
 
+    private val AYAH_NUMBER_MARKERS = Regex("[\uFD3E\uFD3F\u06DD\u0660-\u06690-9]+")
+
     fun tokenizeTranscript(transcript: String): List<String> =
         transcript
+            .replace(AYAH_NUMBER_MARKERS, " ")
             .split(Regex("\\s+"))
             .map { normalize(it) }
-            .filter { it.isNotEmpty() }
+            .filter { it.isNotEmpty() && !isPureOrnament(it) }
 
     /**
      * Checks if a spoken Arabic token matches a target Quranic word.

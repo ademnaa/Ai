@@ -38,11 +38,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.example.audio.RecitersCatalog
 import com.example.data.model.OfflinePackDescriptor
 import com.example.data.model.OfflinePackState
 import com.example.data.model.OfflinePackStatus
 import com.example.data.model.StorageSummary
+import com.example.speech.ActiveEngineRoute
+import com.example.speech.EngineRoutePreference
 import com.example.ui.components.toArabicDigits
 import java.util.Locale
 
@@ -56,12 +69,22 @@ fun OfflinePacksScreen(
     packs: List<OfflinePackDescriptor>,
     packStates: Map<String, OfflinePackState>,
     storageSummary: StorageSummary,
+    activeEngineRoute: ActiveEngineRoute = ActiveEngineRoute.ONLINE,
+    engineRoutePreference: EngineRoutePreference = EngineRoutePreference.AUTO,
+    constrainedVocabCount: Int = 0,
+    isOfflineRecognizerReady: Boolean = true,
+    hasLocalModelPack: Boolean = false,
+    customQuranAsrUrl: String = "",
+    onCycleEngineRoute: () -> Unit = {},
+    onSaveCustomQuranAsrUrl: (String) -> Unit = {},
     onSelectReciter: (String) -> Unit,
     onStartOrResume: (OfflinePackDescriptor) -> Unit,
     onPause: (String) -> Unit,
     onDelete: (OfflinePackDescriptor) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showAsrDialog by remember { mutableStateOf(false) }
+    var asrDraft by remember(customQuranAsrUrl) { mutableStateOf(customQuranAsrUrl) }
     val usedMb = remember(storageSummary.offlinePacksBytes) {
         String.format(Locale.US, "%.1f", storageSummary.offlinePacksBytes / (1024f * 1024f))
     }
@@ -76,6 +99,111 @@ fun OfflinePacksScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Hybrid & Constrained Offline Voice Engine status card
+        item {
+            val isOffline = activeEngineRoute == ActiveEngineRoute.OFFLINE
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("hybrid_engine_status_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isOffline) Icons.Rounded.WifiOff else Icons.Rounded.CloudDone,
+                                contentDescription = null,
+                                tint = if (isOffline) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "محرك التسميع الهجين",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isOffline) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "${activeEngineRoute.badgeArabic} • ${engineRoutePreference.labelArabic}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isOffline) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = buildString {
+                            append("التعرّف المحلي المدمج: ")
+                            append(if (isOfflineRecognizerReady) "جاهز" else "غير متاح على الجهاز")
+                            append(" • النطاق المقيّد النشط: ")
+                            append(if (constrainedVocabCount > 0) "${constrainedVocabCount.toArabicDigits()} كلمة" else "يُبنى تلقائياً")
+                            if (hasLocalModelPack) append(" • حزمة صوتية محلية مضافة")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Text(
+                        text = if (customQuranAsrUrl.startsWith("https://")) {
+                            "خادم Quran ASR المخصّص: مفعّل عبر HTTPS"
+                        } else {
+                            "المسار الأونلاين: التعرّف العربي القياسي مع إعادة تقييم قرآني سياقي"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onCycleEngineRoute,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("offline_screen_cycle_route_button")
+                        ) {
+                            Text("تبديل المسار")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                asrDraft = customQuranAsrUrl
+                                showAsrDialog = true
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("configure_quran_asr_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("خادم ASR")
+                        }
+                    }
+                }
+            }
+        }
+
         // Real storage summary
         item {
             Surface(
@@ -169,6 +297,57 @@ fun OfflinePacksScreen(
                 onDelete = { onDelete(pack) }
             )
         }
+    }
+
+    if (showAsrDialog) {
+        val trimmed = asrDraft.trim()
+        val isValid = trimmed.isEmpty() || trimmed.startsWith("https://")
+        AlertDialog(
+            onDismissRequest = { showAsrDialog = false },
+            title = { Text("ربط خادم Quran ASR مخصّص") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "اختياري: أدخل رابط HTTPS لخدمة تعرّف قرآني مخصّصة، أو اترك الحقل فارغاً لاستخدام المسار القياسي مع المطابقة السياقية.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = asrDraft,
+                        onValueChange = { asrDraft = it },
+                        label = { Text("https://...") },
+                        singleLine = true,
+                        isError = !isValid,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_asr_url_input")
+                    )
+                    if (!isValid) {
+                        Text(
+                            text = "يجب أن يبدأ الرابط بـ https:// لحماية الخصوصية.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveCustomQuranAsrUrl(trimmed)
+                        showAsrDialog = false
+                    },
+                    enabled = isValid
+                ) {
+                    Text("حفظ")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAsrDialog = false }) {
+                    Text("إلغاء")
+                }
+            }
+        )
     }
 }
 

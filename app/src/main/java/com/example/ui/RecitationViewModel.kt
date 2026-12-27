@@ -40,10 +40,18 @@ import com.example.data.model.OfflinePackDescriptor
 import com.example.data.model.OfflinePackState
 import com.example.data.model.StorageSummary
 import com.example.data.model.StudyLibraryData
+import com.example.speech.ActiveEngineRoute
 import com.example.speech.ArabicNormalizer
 import com.example.speech.CommandCandidate
+import com.example.speech.ConstrainedQuranDecoder
+import com.example.speech.CustomQuranAsrHttpClient
+import com.example.speech.EngineRoutePreference
+import com.example.speech.HybridEngineState
+import com.example.speech.HybridVoiceRouter
+import com.example.speech.NetworkHealthSnapshot
 import com.example.speech.RawSpeechUtterance
 import com.example.speech.RecitationMatcher
+import com.example.speech.RecitationPrecisionMode
 import com.example.speech.SpeechEvent
 import com.example.speech.SpeechRecognitionManager
 import com.example.speech.VoiceCaptureMode
@@ -52,6 +60,7 @@ import com.example.speech.VoiceCommandPipeline
 import com.example.speech.VoiceDecision
 import com.example.speech.VoicePipelineState
 import com.example.speech.WordCursor
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -132,7 +141,17 @@ data class RecitationUiState(
     val studyLibrary: StudyLibraryData = StudyLibraryData(),
     val offlinePacks: List<OfflinePackDescriptor> = emptyList(),
     val offlinePackStates: Map<String, OfflinePackState> = emptyMap(),
-    val storageSummary: StorageSummary = StorageSummary()
+    val storageSummary: StorageSummary = StorageSummary(),
+    // Hybrid Quranic Recitation & Tracking Engine state
+    val hybridEngineState: HybridEngineState = HybridEngineState.Idle,
+    val activeEngineRoute: ActiveEngineRoute = ActiveEngineRoute.ONLINE,
+    val engineRoutePreference: EngineRoutePreference = EngineRoutePreference.AUTO,
+    val precisionMode: RecitationPrecisionMode = RecitationPrecisionMode.FLEXIBLE_MEMORIZATION,
+    val lastMatchConfidence: Float = 0f,
+    val constrainedVocabCount: Int = 0,
+    val hasLocalModelPack: Boolean = false,
+    val isNetworkAvailable: Boolean = true,
+    val isOfflineRecognizerReady: Boolean = true
 ) {
     val unresolvedMistakeCount: Int get() = mistakes.count { !it.resolved }
 }
@@ -145,6 +164,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     private val onlineService = IslamicOnlineService(application)
     private val audioPlayer = QuranAudioPlayer()
     private val voicePipeline = VoiceCommandPipeline()
+    private val hybridRouter = HybridVoiceRouter()
+    private val customQuranAsrClient = CustomQuranAsrHttpClient { _uiState.value.progress.customQuranAsrUrl }
     private val studyStore = StudyLibraryStore(application)
     private val offlinePackManager = OfflinePackManager(application)
 
@@ -161,6 +182,11 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         handleSpeechEvent(event)
     }
 
+    private fun checkLocalModelPackPresent(): Boolean {
+        val modelDir = File(getApplication<Application>().filesDir, "offline_models")
+        return modelDir.exists() && modelDir.listFiles()?.any { it.isFile && it.length() > 0L } == true
+    }
+
     init {
         viewModelScope.launch {
             audioPlayer.state.collect { audio ->
@@ -173,6 +199,21 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         viewModelScope.launch {
+            hybridRouter.engineState.collect { heState ->
+                _uiState.update { it.copy(hybridEngineState = heState) }
+            }
+        }
+        viewModelScope.launch {
+            hybridRouter.activeRoute.collect { route ->
+                _uiState.update { it.copy(activeEngineRoute = route) }
+            }
+        }
+        viewModelScope.launch {
+            hybridRouter.routePreference.collect { pref ->
+                _uiState.update { it.copy(engineRoutePreference = pref) }
+            }
+        }
+        viewModelScope.launch {
             offlinePackManager.packStates.collect { states ->
                 _uiState.update { it.copy(offlinePackStates = states) }
             }
@@ -182,6 +223,13 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update { it.copy(storageSummary = summary) }
             }
         }
+        _uiState.update {
+            it.copy(
+                hasLocalModelPack = checkLocalModelPackPresent(),
+                isNetworkAvailable = speechManager.isNetworkConnected(),
+                isOfflineRecognizerReady = speechManager.isAvailable()
+            )
+        }
         viewModelScope.launch {
             preferences.progressFlow.collect { progressData ->
                 speechManager.setSensitivity(progressData.speechSensitivityLevel)
@@ -190,7 +238,22 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 }.getOrDefault(VoiceCaptureMode.AUTO_CONTINUOUS)
                 speechManager.setCaptureMode(captureMode)
                 voicePipeline.setNoiseFilterEnabled(progressData.voiceNoiseFilterEnabled)
-                _uiState.update { it.copy(progress = progressData) }
+                val routePref = runCatching {
+                    EngineRoutePreference.valueOf(progressData.engineRoutePreference)
+                }.getOrDefault(EngineRoutePreference.AUTO)
+                val precMode = runCatching {
+                    RecitationPrecisionMode.valueOf(progressData.precisionMode)
+                }.getOrDefault(RecitationPrecisionMode.FLEXIBLE_MEMORIZATION)
+                if (hybridRouter.routePreference.value != routePref) {
+                    hybridRouter.setRoutePreference(routePref, speechManager.isNetworkConnected(), System.currentTimeMillis())
+                }
+                _uiState.update {
+                    it.copy(
+                        progress = progressData,
+                        engineRoutePreference = routePref,
+                        precisionMode = precMode
+                    )
+                }
                 if (lastOfflineReciterId != progressData.selectedReciterId) {
                     lastOfflineReciterId = progressData.selectedReciterId
                     _uiState.update {
@@ -410,6 +473,18 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                     preferences.setLastSurah(targetSurahNum)
                     utteranceAnchorCursor = WordCursor(focusIdx, 0)
                     utteranceBaseAyahs = preparedAyahs
+                    val scope = ConstrainedQuranDecoder.buildScope(
+                        ayahs = preparedAyahs,
+                        anchorCursor = WordCursor(focusIdx, 0),
+                        surahNameArabic = info.nameArabic,
+                        pageNumber = safePage
+                    )
+                    hybridRouter.updateScopeMetadata(
+                        wordCount = scope.vocabularySize,
+                        label = "سورة ${info.nameArabic} • ص $safePage",
+                        hasModelPack = checkLocalModelPackPresent(),
+                        hasCustomAsr = customQuranAsrClient.isConfigured
+                    )
                     _uiState.update {
                         it.copy(
                             currentSurah = info,
@@ -418,7 +493,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                             loadState = SurahLoadState.Ready,
                             activeAyahIndex = focusIdx,
                             activeWordIndex = 0,
-                            isUsingOfflineCopy = true
+                            isUsingOfflineCopy = true,
+                            constrainedVocabCount = scope.vocabularySize
                         )
                     }
                 }
@@ -460,6 +536,18 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                     preferences.setLastMushafPage(firstPage)
                     utteranceAnchorCursor = WordCursor(0, 0)
                     utteranceBaseAyahs = content.ayahs
+                    val scope = ConstrainedQuranDecoder.buildScope(
+                        ayahs = content.ayahs,
+                        anchorCursor = WordCursor(0, 0),
+                        surahNameArabic = content.info.nameArabic,
+                        pageNumber = firstPage
+                    )
+                    hybridRouter.updateScopeMetadata(
+                        wordCount = scope.vocabularySize,
+                        label = "سورة ${content.info.nameArabic}",
+                        hasModelPack = checkLocalModelPackPresent(),
+                        hasCustomAsr = customQuranAsrClient.isConfigured
+                    )
                     _uiState.update {
                         it.copy(
                             currentSurah = content.info,
@@ -468,7 +556,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                             loadState = SurahLoadState.Ready,
                             activeAyahIndex = 0,
                             activeWordIndex = 0,
-                            isUsingOfflineCopy = true
+                            isUsingOfflineCopy = true,
+                            constrainedVocabCount = scope.vocabularySize
                         )
                     }
                 }
@@ -513,8 +602,22 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         }
         audioPlayer.stop()
         speechManager.setSensitivity(_uiState.value.progress.speechSensitivityLevel)
-        val offlineNow = !speechManager.isNetworkConnected()
-        voicePipeline.setOfflineMode(offlineNow)
+        val isConnected = speechManager.isNetworkConnected()
+        val chosenRoute = hybridRouter.onSessionStarted(isConnected, System.currentTimeMillis())
+        val useOffline = chosenRoute == ActiveEngineRoute.OFFLINE
+        val scope = ConstrainedQuranDecoder.buildScope(
+            ayahs = _uiState.value.ayahs,
+            anchorCursor = WordCursor(_uiState.value.activeAyahIndex, _uiState.value.activeWordIndex),
+            surahNameArabic = _uiState.value.currentSurah.nameArabic,
+            pageNumber = _uiState.value.currentMushafPage
+        )
+        hybridRouter.updateScopeMetadata(
+            wordCount = scope.vocabularySize,
+            label = "سورة ${_uiState.value.currentSurah.nameArabic}",
+            hasModelPack = checkLocalModelPackPresent(),
+            hasCustomAsr = customQuranAsrClient.isConfigured
+        )
+        voicePipeline.setOfflineMode(useOffline)
         voicePipeline.onListeningStarted()
         snapshotAnchorFromCurrentState()
         _uiState.update {
@@ -522,15 +625,19 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 isListening = true,
                 liveTranscript = "",
                 statusMessage = null,
-                isErrorStatus = false
+                isErrorStatus = false,
+                activeEngineRoute = chosenRoute,
+                constrainedVocabCount = scope.vocabularySize,
+                isNetworkAvailable = isConnected
             )
         }
-        speechManager.startListening()
+        speechManager.startListening(useOffline = useOffline)
     }
 
     fun stopListening() {
         speechManager.stopListening()
         voicePipeline.onListeningStopped()
+        hybridRouter.onSessionStopped()
         utteranceBaseAyahs = null
         utteranceAnchorCursor = WordCursor(_uiState.value.activeAyahIndex, _uiState.value.activeWordIndex)
         _uiState.update {
@@ -538,6 +645,73 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 isListening = false,
                 audioLevel = 0f,
                 liveTranscript = ""
+            )
+        }
+    }
+
+    fun cycleEngineRoutePreference() {
+        val next = when (_uiState.value.engineRoutePreference) {
+            EngineRoutePreference.AUTO -> EngineRoutePreference.FORCE_ONLINE
+            EngineRoutePreference.FORCE_ONLINE -> EngineRoutePreference.FORCE_OFFLINE
+            EngineRoutePreference.FORCE_OFFLINE -> EngineRoutePreference.AUTO
+        }
+        val isConnected = speechManager.isNetworkConnected()
+        val switchedRoute = hybridRouter.setRoutePreference(next, isConnected, System.currentTimeMillis())
+        val activeNow = switchedRoute ?: hybridRouter.activeRoute.value
+        val useOffline = activeNow == ActiveEngineRoute.OFFLINE
+        voicePipeline.setOfflineMode(useOffline)
+        if (_uiState.value.isListening && switchedRoute != null) {
+            speechManager.switchRouteSeamlessly(useOffline)
+        } else {
+            speechManager.setActiveRouteOffline(useOffline)
+        }
+        _uiState.update {
+            it.copy(
+                engineRoutePreference = next,
+                activeEngineRoute = activeNow,
+                statusMessage = when {
+                    next == EngineRoutePreference.FORCE_ONLINE && !isConnected -> "لا يوجد إنترنت حالياً — متابعة بالأوفلاين"
+                    switchedRoute == ActiveEngineRoute.OFFLINE -> "المسار الآن: أوفلاين (مقيّد بالسورة دون انقطاع)"
+                    switchedRoute == ActiveEngineRoute.ONLINE -> "المسار الآن: أونلاين (مطابقة سياقية دقيقة)"
+                    else -> "توجيه المحرك: ${next.labelArabic}"
+                },
+                isErrorStatus = false
+            )
+        }
+        viewModelScope.launch { preferences.setEngineRoutePreference(next.name) }
+    }
+
+    fun togglePrecisionMode() {
+        val next = if (_uiState.value.precisionMode == RecitationPrecisionMode.FLEXIBLE_MEMORIZATION) {
+            RecitationPrecisionMode.STRICT_TAJWEED
+        } else {
+            RecitationPrecisionMode.FLEXIBLE_MEMORIZATION
+        }
+        _uiState.update {
+            it.copy(
+                precisionMode = next,
+                statusMessage = "وضع الدقة: ${next.labelArabic}",
+                isErrorStatus = false
+            )
+        }
+        viewModelScope.launch { preferences.setPrecisionMode(next.name) }
+    }
+
+    fun setCustomQuranAsrUrl(url: String) {
+        val cleaned = url.trim()
+        viewModelScope.launch { preferences.setCustomQuranAsrUrl(cleaned) }
+        val hasCustom = cleaned.startsWith("https://")
+        hybridRouter.updateScopeMetadata(
+            wordCount = _uiState.value.constrainedVocabCount,
+            label = "سورة ${_uiState.value.currentSurah.nameArabic}",
+            hasModelPack = checkLocalModelPackPresent(),
+            hasCustomAsr = hasCustom
+        )
+        _uiState.update {
+            it.copy(
+                progress = it.progress.copy(customQuranAsrUrl = cleaned),
+                statusMessage = if (hasCustom) "تم حفظ رابط خدمة Quran ASR المخصّصة" else "تمت العودة للمسار الصوتي القياسي",
+                isErrorStatus = false
             )
         }
     }
@@ -1381,6 +1555,37 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update { it.copy(audioLevel = event.normalizedLevel) }
             }
 
+            is SpeechEvent.NetworkAvailabilityChanged -> {
+                val connected = event.isConnected
+                val switchedRoute = hybridRouter.evaluateNetworkHealth(
+                    NetworkHealthSnapshot(isConnected = connected),
+                    nowMs = nowMs
+                )
+                _uiState.update { it.copy(isNetworkAvailable = connected) }
+                if (switchedRoute != null) {
+                    val useOffline = switchedRoute == ActiveEngineRoute.OFFLINE
+                    voicePipeline.setOfflineMode(useOffline)
+                    if (_uiState.value.isListening) {
+                        // Seamless mid-session route switch: NEVER reset cursor, anchor, or matched words
+                        speechManager.switchRouteSeamlessly(useOffline)
+                        _uiState.update {
+                            it.copy(
+                                activeEngineRoute = switchedRoute,
+                                statusMessage = if (useOffline) {
+                                    "انقطع الاتصال — متابعة تلقائية بالأوفلاين دون فقدان موضعك"
+                                } else {
+                                    "عاد الاتصال الجيد — ترقية تلقائية للأونلاين"
+                                },
+                                isErrorStatus = false
+                            )
+                        }
+                    } else {
+                        speechManager.setActiveRouteOffline(useOffline)
+                        _uiState.update { it.copy(activeEngineRoute = switchedRoute) }
+                    }
+                }
+            }
+
             is SpeechEvent.PartialAlternatives -> {
                 val isCmdOnly = _uiState.value.progress.viewMode == RecitationViewMode.REAL_MUSHAF
                 val decision = voicePipeline.processUtterance(
@@ -1393,11 +1598,38 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                     isCommandModeOnly = isCmdOnly
                 )
                 if (decision is VoiceDecision.RouteToRecitation) {
-                    processCandidates(decision.alternatives, isFinal = false)
+                    processCandidates(
+                        candidates = decision.alternatives,
+                        asrConfidences = emptyList(),
+                        isFinal = false
+                    )
                 }
             }
 
             is SpeechEvent.FinalAlternatives -> {
+                if (!event.isOffline && event.latencyMs > 0L) {
+                    val switched = hybridRouter.onLatencySample(
+                        latencyMs = event.latencyMs,
+                        isConnected = speechManager.isNetworkConnected(),
+                        nowMs = nowMs
+                    )
+                    if (switched != null && _uiState.value.isListening) {
+                        val useOffline = switched == ActiveEngineRoute.OFFLINE
+                        voicePipeline.setOfflineMode(useOffline)
+                        speechManager.switchRouteSeamlessly(useOffline)
+                        _uiState.update {
+                            it.copy(
+                                activeEngineRoute = switched,
+                                statusMessage = if (useOffline) {
+                                    "الشبكة بطيئة — تحويل تلقائي للأوفلاين دون انقطاع"
+                                } else {
+                                    "استجابة ممتازة — ترقية تلقائية للأونلاين"
+                                },
+                                isErrorStatus = false
+                            )
+                        }
+                    }
+                }
                 val isCmdOnly = _uiState.value.progress.viewMode == RecitationViewMode.REAL_MUSHAF
                 val decision = voicePipeline.processUtterance(
                     RawSpeechUtterance(
@@ -1411,7 +1643,11 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 )
                 when (decision) {
                     is VoiceDecision.Execute -> executeVoiceCommand(decision.candidate.command)
-                    is VoiceDecision.RouteToRecitation -> processCandidates(decision.alternatives, isFinal = true)
+                    is VoiceDecision.RouteToRecitation -> processCandidates(
+                        candidates = decision.alternatives,
+                        asrConfidences = event.confidenceScores,
+                        isFinal = true
+                    )
                     is VoiceDecision.Suggest -> {
                         _uiState.update { it.copy(liveTranscript = decision.heardText) }
                     }
@@ -1433,6 +1669,24 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
             is SpeechEvent.Error -> {
                 val app = getApplication<Application>()
+                if (event.isNetworkError && !event.isFatal && _uiState.value.isListening) {
+                    val switched = hybridRouter.onNetworkFailure(
+                        isConnected = speechManager.isNetworkConnected(),
+                        nowMs = nowMs
+                    )
+                    val useOffline = (switched ?: hybridRouter.activeRoute.value) == ActiveEngineRoute.OFFLINE
+                    voicePipeline.setOfflineMode(useOffline)
+                    speechManager.setActiveRouteOffline(useOffline)
+                    _uiState.update {
+                        it.copy(
+                            activeEngineRoute = ActiveEngineRoute.OFFLINE,
+                            isListening = true,
+                            statusMessage = "ضعف في الاتصال — متابعة تلقائية بالأوفلاين",
+                            isErrorStatus = false
+                        )
+                    }
+                    return
+                }
                 val message = when (event.errorCode) {
                     SpeechRecognizer.ERROR_AUDIO -> app.getString(R.string.speech_audio_error)
                     SpeechRecognizer.ERROR_NETWORK,
@@ -1457,7 +1711,11 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun processCandidates(candidates: List<String>, isFinal: Boolean) {
+    private fun processCandidates(
+        candidates: List<String>,
+        asrConfidences: List<Float>,
+        isFinal: Boolean
+    ) {
         val state = _uiState.value
         val baseAyahs = utteranceBaseAyahs ?: state.ayahs
         if (baseAyahs.isEmpty()) return
@@ -1467,36 +1725,63 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             wordIndex = utteranceAnchorCursor.wordIndex.coerceAtLeast(0)
         )
 
-        val strictness = state.progress.speechSensitivityLevel
-        val bestTranscript = RecitationMatcher.pickBestTranscript(
+        val precisionMode = state.precisionMode
+        val activeRoute = hybridRouter.activeRoute.value
+        val scope = ConstrainedQuranDecoder.buildScope(
             ayahs = baseAyahs,
             anchorCursor = safeAnchor,
-            candidates = candidates,
-            strictnessLevel = strictness
+            surahNameArabic = state.currentSurah.nameArabic,
+            pageNumber = state.currentMushafPage
         )
-        val tokens = ArabicNormalizer.tokenizeTranscript(bestTranscript)
-        if (tokens.isEmpty()) return
+        hybridRouter.updateScopeMetadata(
+            wordCount = scope.vocabularySize,
+            label = "سورة ${state.currentSurah.nameArabic}",
+            hasModelPack = checkLocalModelPackPresent(),
+            hasCustomAsr = customQuranAsrClient.isConfigured
+        )
+
+        val hypothesis = ConstrainedQuranDecoder.decodeBestHypothesis(
+            ayahs = baseAyahs,
+            anchorCursor = safeAnchor,
+            alternatives = candidates,
+            asrConfidences = asrConfidences,
+            route = activeRoute,
+            precisionMode = precisionMode,
+            scope = scope
+        )
+        if (hypothesis.tokens.isEmpty()) return
+
+        // Interim results NEVER paint red errors; only finalized sliding-window segments judge mistakes
+        val result = RecitationMatcher.alignFromAnchor(
+            ayahs = baseAyahs,
+            anchorCursor = safeAnchor,
+            spokenTokens = hypothesis.tokens,
+            recordMistakes = isFinal,
+            strictnessLevel = precisionMode.strictnessLevel,
+            lookaheadOverride = precisionMode.slidingWindowSize
+        )
+
+        val effectiveConfidence = if (result.alignmentConfidence > 0f) {
+            ((result.alignmentConfidence * 0.6f) + (hypothesis.confidence * 0.4f)).coerceIn(0f, 1f)
+        } else {
+            hypothesis.confidence
+        }
+        hybridRouter.updateConfidence(effectiveConfidence)
 
         _uiState.update {
             it.copy(
-                liveTranscript = bestTranscript,
+                liveTranscript = hypothesis.transcript,
+                lastMatchConfidence = effectiveConfidence,
+                constrainedVocabCount = scope.vocabularySize,
                 statusMessage = null,
                 isErrorStatus = false
             )
         }
 
-        val result = RecitationMatcher.alignFromAnchor(
-            ayahs = baseAyahs,
-            anchorCursor = safeAnchor,
-            spokenTokens = tokens,
-            recordMistakes = isFinal,
-            strictnessLevel = strictness
-        )
-
         val hasProgress = result.matchedWordCount > 0 || result.missedWordCount > 0
         if (!hasProgress && !isFinal) return
 
-        // Advance utterance anchor cleanly only after Android commits a final segment
+        // Advance utterance anchor cleanly only after a finalized segment
         if (isFinal) {
             if (hasProgress) {
                 utteranceBaseAyahs = result.ayahs

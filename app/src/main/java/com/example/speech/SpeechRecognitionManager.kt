@@ -3,7 +3,9 @@ package com.example.speech
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -20,26 +22,30 @@ sealed interface SpeechEvent {
     data class RmsChanged(val normalizedLevel: Float) : SpeechEvent
     data class PartialAlternatives(
         val candidates: List<String>,
-        val isOffline: Boolean = false
+        val isOffline: Boolean = false,
+        val latencyMs: Long = 0L
     ) : SpeechEvent
     data class FinalAlternatives(
         val candidates: List<String>,
         val confidenceScores: List<Float> = emptyList(),
-        val isOffline: Boolean = false
+        val isOffline: Boolean = false,
+        val latencyMs: Long = 0L
     ) : SpeechEvent
     data class Error(
         val errorCode: Int,
         val isFatal: Boolean,
         val isNetworkError: Boolean = false
     ) : SpeechEvent
+    data class NetworkAvailabilityChanged(val isConnected: Boolean) : SpeechEvent
 }
 
 /**
- * Enhanced Arabic SpeechRecognizer wrapper (ar-SA) supporting:
+ * Hybrid Arabic SpeechRecognizer wrapper supporting:
+ * - Live seamless route switching (`Online <-> Offline`) without tearing down UI session state
+ * - Real-time `ConnectivityManager.NetworkCallback` observer
+ * - Latency tracking per utterance (end-of-speech / start-of-turn to result)
  * - Confidence score extraction (`EXTRA_CONFIDENCE_SCORES`)
- * - Push-to-Talk vs Auto-Continuous capture modes
- * - Automatic offline preference (`EXTRA_PREFER_OFFLINE`) when network is unavailable
- * - Up to 8 recognition hypotheses with Quran-friendly pause tolerances
+ * - Push-to-Talk vs Auto-Continuous modes
  */
 class SpeechRecognitionManager(
     context: Context,
@@ -47,12 +53,25 @@ class SpeechRecognitionManager(
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val connectivityManager = appContext.getSystemService(ConnectivityManager::class.java)
     private var recognizer: SpeechRecognizer? = null
     private var shouldKeepListening = false
     private var consecutiveErrors = 0
     private var sensitivityLevel = 1
     private var captureMode = VoiceCaptureMode.AUTO_CONTINUOUS
-    private var preferOfflineFallback = false
+    private var activeUseOffline = false
+    private var lastSpeechEndMs = 0L
+    private var callbackRegistered = false
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            mainHandler.post { onEvent(SpeechEvent.NetworkAvailabilityChanged(true)) }
+        }
+
+        override fun onLost(network: Network) {
+            mainHandler.post { onEvent(SpeechEvent.NetworkAvailabilityChanged(isNetworkConnected())) }
+        }
+    }
 
     private val restartRunnable = Runnable {
         if (shouldKeepListening && captureMode == VoiceCaptureMode.AUTO_CONTINUOUS) {
@@ -60,10 +79,25 @@ class SpeechRecognitionManager(
         }
     }
 
+    init {
+        registerNetworkCallback()
+    }
+
+    private fun registerNetworkCallback() {
+        if (callbackRegistered || connectivityManager == null) return
+        runCatching {
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            connectivityManager.registerNetworkCallback(req, networkCallback)
+            callbackRegistered = true
+        }
+    }
+
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(appContext)
 
     fun isNetworkConnected(): Boolean {
-        val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        val cm = connectivityManager ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -77,11 +111,30 @@ class SpeechRecognitionManager(
         captureMode = mode
     }
 
-    fun startListening() {
+    fun setActiveRouteOffline(useOffline: Boolean) {
+        activeUseOffline = useOffline
+    }
+
+    /**
+     * Switches route live mid-session without canceling UI tracking state or losing cursor position.
+     */
+    fun switchRouteSeamlessly(useOffline: Boolean) {
+        mainHandler.post {
+            if (activeUseOffline == useOffline) return@post
+            activeUseOffline = useOffline
+            if (shouldKeepListening) {
+                mainHandler.removeCallbacks(restartRunnable)
+                runCatching { recognizer?.cancel() }
+                scheduleRestart(90L)
+            }
+        }
+    }
+
+    fun startListening(useOffline: Boolean = !isNetworkConnected()) {
         mainHandler.post {
             shouldKeepListening = captureMode == VoiceCaptureMode.AUTO_CONTINUOUS
             consecutiveErrors = 0
-            preferOfflineFallback = !isNetworkConnected()
+            activeUseOffline = useOffline
             startInternal()
         }
     }
@@ -99,6 +152,10 @@ class SpeechRecognitionManager(
         mainHandler.post {
             shouldKeepListening = false
             mainHandler.removeCallbacks(restartRunnable)
+            if (callbackRegistered) {
+                runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
+                callbackRegistered = false
+            }
             runCatching { recognizer?.destroy() }
             recognizer = null
         }
@@ -122,7 +179,7 @@ class SpeechRecognitionManager(
             recreateRecognizer()
         }
 
-        val isOfflineNow = preferOfflineFallback || !isNetworkConnected()
+        val isOfflineNow = activeUseOffline || !isNetworkConnected()
         val (completeSilence, possibleSilence, minLength) = when {
             captureMode == VoiceCaptureMode.PUSH_TO_TALK -> Triple(1400L, 1000L, 500L)
             sensitivityLevel == 2 -> Triple(1900L, 1400L, 1000L)
@@ -143,6 +200,7 @@ class SpeechRecognitionManager(
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, minLength)
         }
 
+        lastSpeechEndMs = 0L
         runCatching {
             recognizer?.startListening(intent)
         }.onFailure {
@@ -161,10 +219,13 @@ class SpeechRecognitionManager(
         }
     }
 
+    private fun measuredLatencyMs(): Long =
+        if (lastSpeechEndMs > 0L) (System.currentTimeMillis() - lastSpeechEndMs).coerceAtLeast(1L) else 0L
+
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             consecutiveErrors = 0
-            onEvent(SpeechEvent.Ready(isOffline = preferOfflineFallback || !isNetworkConnected()))
+            onEvent(SpeechEvent.Ready(isOffline = activeUseOffline || !isNetworkConnected()))
         }
 
         override fun onBeginningOfSpeech() {
@@ -179,6 +240,7 @@ class SpeechRecognitionManager(
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
         override fun onEndOfSpeech() {
+            lastSpeechEndMs = System.currentTimeMillis()
             onEvent(SpeechEvent.EndOfSpeech)
         }
 
@@ -192,8 +254,12 @@ class SpeechRecognitionManager(
             val isNetwork = error == SpeechRecognizer.ERROR_NETWORK ||
                 error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
 
-            if (isNetwork) {
-                preferOfflineFallback = true
+            // Seamless fallback: never kill the session on network drops — switch to offline instead!
+            if (isNetwork && shouldKeepListening) {
+                activeUseOffline = true
+                onEvent(SpeechEvent.Error(error, isFatal = false, isNetworkError = true))
+                scheduleRestart(240L)
+                return
             }
 
             if (captureMode == VoiceCaptureMode.PUSH_TO_TALK) {
@@ -220,21 +286,14 @@ class SpeechRecognitionManager(
                 return
             }
 
-            if (isNetwork && shouldKeepListening && consecutiveErrors < 2) {
-                consecutiveErrors++
-                onEvent(SpeechEvent.Error(error, isFatal = false, isNetworkError = true))
-                scheduleRestart(800L)
-                return
-            }
-
-            if (isFatal || isNetwork || consecutiveErrors > 30) {
+            if (isFatal || consecutiveErrors > 30) {
                 shouldKeepListening = false
             }
 
             onEvent(
                 SpeechEvent.Error(
                     errorCode = error,
-                    isFatal = isFatal || isNetwork || !shouldKeepListening,
+                    isFatal = isFatal || !shouldKeepListening,
                     isNetworkError = isNetwork
                 )
             )
@@ -260,7 +319,8 @@ class SpeechRecognitionManager(
                     SpeechEvent.FinalAlternatives(
                         candidates = list,
                         confidenceScores = scores,
-                        isOffline = preferOfflineFallback || !isNetworkConnected()
+                        isOffline = activeUseOffline || !isNetworkConnected(),
+                        latencyMs = measuredLatencyMs()
                     )
                 )
             }
@@ -280,7 +340,8 @@ class SpeechRecognitionManager(
                 onEvent(
                     SpeechEvent.PartialAlternatives(
                         candidates = list,
-                        isOffline = preferOfflineFallback || !isNetworkConnected()
+                        isOffline = activeUseOffline || !isNetworkConnected(),
+                        latencyMs = measuredLatencyMs()
                     )
                 )
             }

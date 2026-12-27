@@ -42,7 +42,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WifiOff
+import com.example.speech.ActiveEngineRoute
 import com.example.speech.CommandCandidate
+import com.example.speech.EngineRoutePreference
+import com.example.speech.HybridEngineState
+import com.example.speech.RecitationPrecisionMode
 import com.example.speech.VoiceCaptureMode
 import com.example.speech.VoicePipelineState
 
@@ -55,76 +63,226 @@ fun VoiceStatusAndSuggestionsBar(
     pipelineState: VoicePipelineState,
     captureMode: VoiceCaptureMode,
     noiseFilterEnabled: Boolean,
+    hybridEngineState: HybridEngineState = HybridEngineState.Idle,
+    activeEngineRoute: ActiveEngineRoute = ActiveEngineRoute.ONLINE,
+    engineRoutePreference: EngineRoutePreference = EngineRoutePreference.AUTO,
+    precisionMode: RecitationPrecisionMode = RecitationPrecisionMode.FLEXIBLE_MEMORIZATION,
+    lastMatchConfidence: Float = 0f,
     onToggleCaptureMode: () -> Unit,
+    onCycleEngineRoute: () -> Unit = {},
+    onTogglePrecisionMode: () -> Unit = {},
     onConfirmCandidate: (CommandCandidate) -> Unit,
     onDismissSuggestions: () -> Unit,
     onRetryVoice: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val showStrip = pipelineState !is VoicePipelineState.Idle
+    val isDownloadingPack = hybridEngineState is HybridEngineState.DownloadingPack
+    val confidencePct = (lastMatchConfidence.coerceIn(0f, 1f) * 100f).toInt()
+    val latencyMs = (hybridEngineState as? HybridEngineState.OnlineActive)?.latencyMs ?: 0L
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Quick Push-to-Talk vs Auto mode toggle row (always calm & accessible)
-        Row(
+        // Hybrid Engine badge + Precision Mode toggle row (calm, scannable, 48.dp touch targets)
+        LazyRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                onClick = onToggleCaptureMode,
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("voice_mode_toggle_chip")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            item(key = "hybrid_route_badge") {
+                val isOffline = activeEngineRoute == ActiveEngineRoute.OFFLINE
+                val badgeBg = when {
+                    isDownloadingPack -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                    isOffline -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                }
+                val badgeBorder = when {
+                    isDownloadingPack -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.75f)
+                    isOffline -> MaterialTheme.colorScheme.outlineVariant
+                    else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                }
+                val badgeTint = when {
+                    isDownloadingPack -> MaterialTheme.colorScheme.secondary
+                    isOffline -> MaterialTheme.colorScheme.secondary
+                    else -> MaterialTheme.colorScheme.primary
+                }
+                val badgeIcon = when {
+                    isDownloadingPack -> Icons.Rounded.Download
+                    isOffline -> Icons.Rounded.WifiOff
+                    else -> Icons.Rounded.CloudDone
+                }
+                val routeText = when {
+                    isDownloadingPack -> "تحميل حزمة"
+                    else -> activeEngineRoute.badgeArabic
+                }
+                val prefHint = when (engineRoutePreference) {
+                    EngineRoutePreference.AUTO -> "تلقائي"
+                    EngineRoutePreference.FORCE_ONLINE -> "يدوي"
+                    EngineRoutePreference.FORCE_OFFLINE -> "محلي"
+                }
+
+                Surface(
+                    onClick = onCycleEngineRoute,
+                    shape = RoundedCornerShape(10.dp),
+                    color = badgeBg,
+                    border = BorderStroke(1.dp, badgeBorder),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("hybrid_route_badge")
                 ) {
-                    Icon(
-                        imageVector = if (captureMode == VoiceCaptureMode.PUSH_TO_TALK) {
-                            Icons.Rounded.TouchApp
-                        } else {
-                            Icons.Rounded.Mic
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = captureMode.labelArabic,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = badgeIcon,
+                            contentDescription = "تبديل مسار محرك التسميع",
+                            tint = badgeTint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "$routeText • $prefHint",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (!isOffline && latencyMs > 0L) {
+                            Text(
+                                text = "${latencyMs}ms",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 
-            if (noiseFilterEnabled) {
+            item(key = "precision_mode_chip") {
+                val isStrict = precisionMode == RecitationPrecisionMode.STRICT_TAJWEED
                 Surface(
+                    onClick = onTogglePrecisionMode,
                     shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    color = if (isStrict) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isStrict) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("precision_mode_chip")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .background(MaterialTheme.colorScheme.primary, CircleShape)
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "تبديل وضع دقة التسميع",
+                            tint = if (isStrict) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "تنقية الضوضاء نشطة",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            text = precisionMode.shortBadgeArabic,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+                }
+            }
+
+            item(key = "voice_mode_toggle") {
+                Surface(
+                    onClick = onToggleCaptureMode,
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("voice_mode_toggle_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (captureMode == VoiceCaptureMode.PUSH_TO_TALK) {
+                                Icons.Rounded.TouchApp
+                            } else {
+                                Icons.Rounded.Mic
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = captureMode.labelArabic,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            if (confidencePct > 0) {
+                item(key = "confidence_chip") {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.testTag("match_confidence_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(
+                                        if (confidencePct >= 75) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.secondary,
+                                        CircleShape
+                                    )
+                            )
+                            Text(
+                                text = "ثقة $confidencePct%",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else if (noiseFilterEnabled) {
+                item(key = "noise_filter_pill") {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+                            )
+                            Text(
+                                text = "تنقية الضوضاء",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }

@@ -76,12 +76,16 @@ data class UserProgressData(
     val selectedReciterId: String = "husary",
     val speechSensitivityLevel: Int = 1, // 0 = balanced, 1 = tolerant (recommended), 2 = strict
     // Voice accuracy pipeline & study trainer (additive schema v3)
-    val schemaVersion: Int = 3,
+    val schemaVersion: Int = 4,
     val activeDateKeys: Set<String> = emptySet(),
     val voiceCaptureMode: String = "AUTO_CONTINUOUS",
     val voiceNoiseFilterEnabled: Boolean = true,
     val audioPlaybackSpeed: Float = 1.0f,
-    val pauseForReciteSeconds: Int = 0
+    val pauseForReciteSeconds: Int = 0,
+    // Hybrid recitation engine (additive schema v4 — safe for existing users)
+    val engineRoutePreference: String = "AUTO",
+    val precisionMode: String = "FLEXIBLE_MEMORIZATION",
+    val customQuranAsrUrl: String = ""
 )
 
 class ProgressPreferences(private val context: Context) {
@@ -141,6 +145,10 @@ class ProgressPreferences(private val context: Context) {
         val VOICE_NOISE_FILTER = booleanPreferencesKey("voice_noise_filter")
         val AUDIO_SPEED = floatPreferencesKey("audio_speed")
         val PAUSE_FOR_RECITE_SEC = intPreferencesKey("pause_for_recite_sec")
+        // Additive schema v4 keys (Hybrid Quranic Engine)
+        val ENGINE_ROUTE_PREF = stringPreferencesKey("engine_route_pref")
+        val PRECISION_MODE = stringPreferencesKey("precision_mode")
+        val CUSTOM_QURAN_ASR_URL = stringPreferencesKey("custom_quran_asr_url")
     }
 
     val progressFlow: Flow<UserProgressData> = context.recitationDataStore.data.map { prefs ->
@@ -211,7 +219,7 @@ class ProgressPreferences(private val context: Context) {
             wirdReminderMinute = prefs[Keys.WIRD_REMINDER_MIN] ?: 30,
             selectedReciterId = prefs[Keys.SELECTED_RECITER_ID] ?: "husary",
             speechSensitivityLevel = prefs[Keys.SPEECH_SENSITIVITY] ?: 1,
-            schemaVersion = prefs[Keys.SCHEMA_VERSION] ?: 3,
+            schemaVersion = maxOf(4, prefs[Keys.SCHEMA_VERSION] ?: 4),
             activeDateKeys = prefs[Keys.ACTIVE_DATE_KEYS].orEmpty().ifEmpty {
                 // Non-destructive fallback: show last active date if already recorded before v3
                 prefs[Keys.LAST_DATE]?.let { setOf(it) }.orEmpty()
@@ -219,7 +227,10 @@ class ProgressPreferences(private val context: Context) {
             voiceCaptureMode = prefs[Keys.VOICE_CAPTURE_MODE] ?: "AUTO_CONTINUOUS",
             voiceNoiseFilterEnabled = prefs[Keys.VOICE_NOISE_FILTER] ?: true,
             audioPlaybackSpeed = (prefs[Keys.AUDIO_SPEED] ?: 1.0f).coerceIn(0.75f, 1.5f),
-            pauseForReciteSeconds = (prefs[Keys.PAUSE_FOR_RECITE_SEC] ?: 0).coerceIn(0, 20)
+            pauseForReciteSeconds = (prefs[Keys.PAUSE_FOR_RECITE_SEC] ?: 0).coerceIn(0, 20),
+            engineRoutePreference = prefs[Keys.ENGINE_ROUTE_PREF] ?: "AUTO",
+            precisionMode = prefs[Keys.PRECISION_MODE] ?: "FLEXIBLE_MEMORIZATION",
+            customQuranAsrUrl = prefs[Keys.CUSTOM_QURAN_ASR_URL].orEmpty()
         )
     }
 
@@ -240,7 +251,7 @@ class ProgressPreferences(private val context: Context) {
                 else -> 1
             }
             prefs[Keys.LAST_DATE] = today
-            prefs[Keys.SCHEMA_VERSION] = 3
+            prefs[Keys.SCHEMA_VERSION] = 4
             val activeDates = prefs[Keys.ACTIVE_DATE_KEYS].orEmpty().toMutableSet()
             activeDates.add(today)
             prefs[Keys.ACTIVE_DATE_KEYS] = activeDates.sorted().takeLast(120).toSet()
@@ -475,6 +486,27 @@ class ProgressPreferences(private val context: Context) {
         context.recitationDataStore.edit { it[Keys.PAUSE_FOR_RECITE_SEC] = seconds.coerceIn(0, 20) }
     }
 
+    suspend fun setEngineRoutePreference(preference: String) {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.SCHEMA_VERSION] = 4
+            prefs[Keys.ENGINE_ROUTE_PREF] = preference
+        }
+    }
+
+    suspend fun setPrecisionMode(mode: String) {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.SCHEMA_VERSION] = 4
+            prefs[Keys.PRECISION_MODE] = mode
+        }
+    }
+
+    suspend fun setCustomQuranAsrUrl(url: String) {
+        context.recitationDataStore.edit { prefs ->
+            prefs[Keys.SCHEMA_VERSION] = 4
+            prefs[Keys.CUSTOM_QURAN_ASR_URL] = url.trim()
+        }
+    }
+
     suspend fun setDailyGoal(goal: Int) {
         context.recitationDataStore.edit { prefs ->
             prefs[Keys.DAILY_GOAL] = goal.coerceIn(5, 200)
@@ -516,7 +548,7 @@ class ProgressPreferences(private val context: Context) {
         val data = progressFlow.first()
         return JSONObject().apply {
             put("app", "WaRattil")
-            put("version", 2)
+            put("version", 4)
             put("exportedAt", System.currentTimeMillis())
             put("dailyGoal", data.dailyGoal)
             put("totalAyahsRead", data.totalAyahsRead)
@@ -547,6 +579,9 @@ class ProgressPreferences(private val context: Context) {
             put("voiceNoiseFilterEnabled", data.voiceNoiseFilterEnabled)
             put("audioPlaybackSpeed", data.audioPlaybackSpeed.toDouble())
             put("pauseForReciteSeconds", data.pauseForReciteSeconds)
+            put("engineRoutePreference", data.engineRoutePreference)
+            put("precisionMode", data.precisionMode)
+            put("customQuranAsrUrl", data.customQuranAsrUrl)
         }.toString(2)
     }
 
@@ -603,6 +638,16 @@ class ProgressPreferences(private val context: Context) {
             if (root.has("pauseForReciteSeconds")) {
                 prefs[Keys.PAUSE_FOR_RECITE_SEC] = root.optInt("pauseForReciteSeconds", 0).coerceIn(0, 20)
             }
+            root.optString("engineRoutePreference").takeIf { it.isNotBlank() }?.let {
+                prefs[Keys.ENGINE_ROUTE_PREF] = it
+            }
+            root.optString("precisionMode").takeIf { it.isNotBlank() }?.let {
+                prefs[Keys.PRECISION_MODE] = it
+            }
+            if (root.has("customQuranAsrUrl")) {
+                prefs[Keys.CUSTOM_QURAN_ASR_URL] = root.optString("customQuranAsrUrl", "").trim()
+            }
+            prefs[Keys.SCHEMA_VERSION] = 4
         }
     }
 

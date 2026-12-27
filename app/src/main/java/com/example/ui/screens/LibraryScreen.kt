@@ -149,6 +149,13 @@ fun LibraryScreen(
     onStartOrResumePack: (OfflinePackDescriptor) -> Unit = {},
     onPausePack: (String) -> Unit = {},
     onDeletePack: (OfflinePackDescriptor) -> Unit = {},
+    activeEngineRoute: com.example.speech.ActiveEngineRoute = com.example.speech.ActiveEngineRoute.ONLINE,
+    engineRoutePreference: com.example.speech.EngineRoutePreference = com.example.speech.EngineRoutePreference.AUTO,
+    constrainedVocabCount: Int = 0,
+    isOfflineRecognizerReady: Boolean = true,
+    hasLocalModelPack: Boolean = false,
+    onCycleEngineRoute: () -> Unit = {},
+    onSaveCustomQuranAsrUrl: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var destination by remember { mutableStateOf(LibraryDestination.HOME) }
@@ -262,6 +269,14 @@ fun LibraryScreen(
                 packs = offlinePacks,
                 packStates = offlinePackStates,
                 storageSummary = storageSummary,
+                activeEngineRoute = activeEngineRoute,
+                engineRoutePreference = engineRoutePreference,
+                constrainedVocabCount = constrainedVocabCount,
+                isOfflineRecognizerReady = isOfflineRecognizerReady,
+                hasLocalModelPack = hasLocalModelPack,
+                customQuranAsrUrl = progress.customQuranAsrUrl,
+                onCycleEngineRoute = onCycleEngineRoute,
+                onSaveCustomQuranAsrUrl = onSaveCustomQuranAsrUrl,
                 onSelectReciter = onSelectReciter,
                 onStartOrResume = onStartOrResumePack,
                 onPause = onPausePack,

@@ -347,7 +347,7 @@ fun RecitationScreen(
                                                 start = 6.dp,
                                                 end = 6.dp,
                                                 top = 4.dp,
-                                                bottom = 148.dp
+                                                bottom = 232.dp
                                             ),
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
@@ -392,7 +392,7 @@ fun RecitationScreen(
                                                 start = 16.dp,
                                                 end = 16.dp,
                                                 top = 6.dp,
-                                                bottom = 148.dp
+                                                bottom = 232.dp
                                             ),
                                             verticalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
@@ -551,7 +551,14 @@ fun RecitationScreen(
                             onDeleteClip = viewModel::deleteAudioClip,
                             onStartOrResumePack = viewModel::startOrResumeOfflinePack,
                             onPausePack = viewModel::pauseOfflinePack,
-                            onDeletePack = viewModel::deleteOfflinePack
+                            onDeletePack = viewModel::deleteOfflinePack,
+                            activeEngineRoute = state.activeEngineRoute,
+                            engineRoutePreference = state.engineRoutePreference,
+                            constrainedVocabCount = state.constrainedVocabCount,
+                            isOfflineRecognizerReady = state.isOfflineRecognizerReady,
+                            hasLocalModelPack = state.hasLocalModelPack,
+                            onCycleEngineRoute = viewModel::cycleEngineRoutePreference,
+                            onSaveCustomQuranAsrUrl = viewModel::setCustomQuranAsrUrl
                         )
                     }
 
@@ -585,7 +592,14 @@ fun RecitationScreen(
                         pipelineState = state.voicePipelineState,
                         captureMode = captureMode,
                         noiseFilterEnabled = state.progress.voiceNoiseFilterEnabled,
+                        hybridEngineState = state.hybridEngineState,
+                        activeEngineRoute = state.activeEngineRoute,
+                        engineRoutePreference = state.engineRoutePreference,
+                        precisionMode = state.precisionMode,
+                        lastMatchConfidence = state.lastMatchConfidence,
                         onToggleCaptureMode = viewModel::toggleVoiceCaptureMode,
+                        onCycleEngineRoute = viewModel::cycleEngineRoutePreference,
+                        onTogglePrecisionMode = viewModel::togglePrecisionMode,
                         onConfirmCandidate = viewModel::confirmVoiceSuggestion,
                         onDismissSuggestions = viewModel::dismissVoiceSuggestions,
                         onRetryVoice = viewModel::retryVoiceCommand,

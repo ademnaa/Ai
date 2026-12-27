@@ -272,7 +272,7 @@ fun MushafPageView(
 
             if (mode == RecitationMode.MEMORIZATION) {
                 Text(
-                    text = "اضغط على السطر لإظهار الآية أو اضغط تسميع",
+                    text = "تُكشف الكلمات تدريجياً مع تلاوتك — اضغط على أي سطر لإظهاره",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -420,6 +420,27 @@ private fun MushafContinuousBlock(
     }
 
     var textLayoutResult by remember(block.text) { mutableStateOf<TextLayoutResult?>(null) }
+    val activeAyahBringIntoView = remember(startIdx, endIdx) { BringIntoViewRequester() }
+
+    LaunchedEffect(activeAyahIndex, textLayoutResult) {
+        val layout = textLayoutResult ?: return@LaunchedEffect
+        val targetSpan = block.wordSpans.firstOrNull { it.isActiveAyah && it.state == WordState.CURRENT }
+            ?: block.wordSpans.firstOrNull { it.isActiveAyah }
+            ?: return@LaunchedEffect
+        val textLen = layout.layoutInput.text.length
+        if (textLen == 0) return@LaunchedEffect
+        val safeStart = targetSpan.start.coerceIn(0, textLen - 1)
+        val safeEnd = (targetSpan.end - 1).coerceIn(safeStart, textLen - 1)
+        val startBox = layout.getBoundingBox(safeStart)
+        val endBox = layout.getBoundingBox(safeEnd)
+        val targetRect = androidx.compose.ui.geometry.Rect(
+            left = minOf(startBox.left, endBox.left),
+            top = (minOf(startBox.top, endBox.top) - 64f).coerceAtLeast(0f),
+            right = maxOf(startBox.right, endBox.right),
+            bottom = maxOf(startBox.bottom, endBox.bottom) + 120f
+        )
+        runCatching { activeAyahBringIntoView.bringIntoView(targetRect) }
+    }
 
     val textAlign = if (isShortSurah || block.totalWords < 18) {
         TextAlign.Center
@@ -433,6 +454,7 @@ private fun MushafContinuousBlock(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .bringIntoViewRequester(activeAyahBringIntoView)
             .padding(vertical = 2.dp)
     ) {
         Text(
@@ -537,9 +559,9 @@ private fun MushafContinuousBlock(
                                 span.isHidden -> {
                                     val baseLineY = y + h * 0.72f
                                     val padX = 2.5.dp.toPx()
-                                    if (span.state == WordState.CURRENT) {
+                                    if (span.state == WordState.CURRENT && span.isActiveAyah) {
                                         drawRoundRect(
-                                            color = goldColor.copy(alpha = 0.16f),
+                                            color = goldColor.copy(alpha = 0.14f),
                                             topLeft = Offset(x, y + h * 0.14f),
                                             size = Size(w, h * 0.68f),
                                             cornerRadius = corner
@@ -552,10 +574,10 @@ private fun MushafContinuousBlock(
                                         )
                                     } else {
                                         drawLine(
-                                            color = goldColor.copy(alpha = 0.44f),
+                                            color = if (span.isActiveAyah) goldColor.copy(alpha = 0.42f) else goldColor.copy(alpha = 0.24f),
                                             start = Offset(x + padX, baseLineY),
                                             end = Offset(x + w - padX, baseLineY),
-                                            strokeWidth = 1.5.dp.toPx()
+                                            strokeWidth = if (span.isActiveAyah) 1.5.dp.toPx() else 1.2.dp.toPx()
                                         )
                                     }
                                 }
