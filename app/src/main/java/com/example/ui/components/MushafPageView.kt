@@ -15,23 +15,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -39,14 +41,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -94,10 +93,9 @@ private data class MushafBlockContent(
 )
 
 /**
- * Authentic continuous Madani Mushaf reading page.
- * Renders connected Arabic calligraphy in a single AnnotatedString flow per surah block
- * (no boxy per-word chips), supports tapping ANY word to jump straight there, hides words
- * smoothly in Memorization mode without breaking Arabic line flow, and flips pages by swipe.
+ * Authentic continuous Madani Mushaf reading page framed with double golden lines,
+ * ornamental geometric corners, arabesque Surah header scrollwork, active ayah glow,
+ * and smooth veiled lines in Memorization mode.
  */
 @Composable
 fun MushafPageView(
@@ -110,6 +108,8 @@ fun MushafPageView(
     onNextPage: () -> Unit,
     onAyahSelected: (Int) -> Unit,
     onWordClick: (ayahIndex: Int, wordIndex: Int) -> Unit,
+    onToggleViewMode: () -> Unit = {},
+    onOpenRealMushaf: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val goldColor = MaterialTheme.colorScheme.secondary
@@ -122,19 +122,18 @@ fun MushafPageView(
     val swipeThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, goldColor.copy(alpha = 0.28f)),
-        tonalElevation = 1.dp,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
+        tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
+            .mushafDoubleGoldFrame(goldColor)
             .pointerInput(pageNumber) {
                 var dragDelta = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { dragDelta = 0f },
                     onHorizontalDrag = { _, amount -> dragDelta += amount },
                     onDragEnd = {
-                        // RTL Mushaf page turn: swipe finger left→right to go to next page
                         if (dragDelta > swipeThresholdPx && pageNumber < 604) {
                             currentOnNext()
                         } else if (dragDelta < -swipeThresholdPx && pageNumber > 1) {
@@ -149,10 +148,11 @@ fun MushafPageView(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Subtle authentic Mushaf running header
+            // Subtle printed-edition Mushaf marginalia with inline quick controls
+            val startsWithSurahBanner = ayahs.firstOrNull()?.number == 1
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -160,28 +160,51 @@ fun MushafPageView(
             ) {
                 Text(
                     text = "الجزء ${juzNumber.toArabicDigits()}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = goldColor
-                )
-                Text(
-                    text = "سورة $headerSurahName",
-                    fontFamily = AmiriFontFamily,
-                    fontSize = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = pageNumber.toArabicDigits(),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (!startsWithSurahBanner) {
+                    Text(
+                        text = "سورة $headerSurahName",
+                        fontFamily = AmiriFontFamily,
+                        fontSize = 18.sp,
+                        color = goldColor
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    IconButton(
+                        onClick = onToggleViewMode,
+                        modifier = Modifier.testTag("view_mode_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Sync,
+                            contentDescription = "التبديل إلى عرض البطاقات",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = onOpenRealMushaf) {
+                        Icon(
+                            imageVector = Icons.Rounded.BookmarkBorder,
+                            contentDescription = "صور المصحف",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Text(
+                        text = "ص ${pageNumber.toArabicDigits()}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
-            HorizontalDivider(
-                thickness = 0.7.dp,
-                color = goldColor.copy(alpha = 0.22f)
-            )
-
-            // Split page ayahs into contiguous surah blocks (important for shared pages like p.592!)
+            // Split page ayahs into contiguous surah blocks
             val groupedBlocks = remember(ayahs) {
                 buildList {
                     var i = 0
@@ -223,7 +246,7 @@ fun MushafPageView(
                                 fontFamily = AmiriFontFamily,
                                 fontSize = (fontSizeSp * 0.88f).sp,
                                 lineHeight = (fontSizeSp * 1.55f).sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -247,12 +270,19 @@ fun MushafPageView(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            if (mode == RecitationMode.MEMORIZATION) {
+                Text(
+                    text = "اضغط على السطر لإظهار الآية أو اضغط تسميع",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                )
+            }
 
-            HorizontalDivider(
-                thickness = 0.7.dp,
-                color = goldColor.copy(alpha = 0.22f)
-            )
+            Spacer(modifier = Modifier.height(2.dp))
 
             // Clean footer page flip controls (RTL: Right = previous page, Left = next page)
             Row(
@@ -269,16 +299,16 @@ fun MushafPageView(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = "الصفحة السابقة",
                         tint = if (pageNumber > 1) {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
                         }
                     )
                 }
 
                 Text(
                     text = "صفحة ${pageNumber.toArabicDigits()} من ٦٠٤",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
@@ -291,9 +321,9 @@ fun MushafPageView(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                         contentDescription = "الصفحة التالية",
                         tint = if (pageNumber < 604) {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
                         }
                     )
                 }
@@ -363,17 +393,17 @@ private fun MushafContinuousBlock(
                     append(" ")
                 }
 
-                // Classic inline golden Ayah medallion ﴿١﴾ right in the flow of text
+                // Ornate golden Ayah medallion ﴿١﴾ right in text flow
                 val markerStart = length
                 val markerColor = when {
                     ayah.isCompleted -> primaryColor
                     isActiveAyah -> goldColor
-                    else -> goldColor.copy(alpha = 0.85f)
+                    else -> goldColor.copy(alpha = 0.88f)
                 }
                 withStyle(
                     SpanStyle(
                         color = markerColor,
-                        fontSize = (fontSizeSp * 0.78f).sp
+                        fontSize = (fontSizeSp * 0.80f).sp
                     )
                 ) {
                     append("\uFD3F${ayah.number.toArabicDigits()}\uFD3E")
@@ -423,11 +453,50 @@ private fun MushafContinuousBlock(
                     val textLen = layout.layoutInput.text.length
                     if (textLen == 0) return@drawBehind
 
-                    val hPad = 3.dp.toPx()
+                    val hPad = 4.dp.toPx()
                     val vPad = 2.dp.toPx()
-                    val corner = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                    val corner = CornerRadius(7.dp.toPx(), 7.dp.toPx())
                     val dashed = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
 
+                    // First pass: soft warm golden highlight behind visible active-ayah words
+                    if (mode == RecitationMode.TRACKING) {
+                        for (span in block.wordSpans) {
+                            if (!span.isActiveAyah) continue
+                            val safeStart = span.start.coerceIn(0, textLen - 1)
+                            val safeEnd = (span.end - 1).coerceIn(safeStart, textLen - 1)
+                            val lineBounds = mutableMapOf<Int, FloatArray>()
+                            for (i in safeStart..safeEnd) {
+                                val line = layout.getLineForOffset(i)
+                                val box = layout.getBoundingBox(i)
+                                val left = minOf(box.left, box.right)
+                                val right = maxOf(box.left, box.right)
+                                val top = minOf(box.top, box.bottom)
+                                val bottom = maxOf(box.top, box.bottom)
+                                val existing = lineBounds[line]
+                                if (existing == null) {
+                                    lineBounds[line] = floatArrayOf(left, top, right, bottom)
+                                } else {
+                                    existing[0] = minOf(existing[0], left)
+                                    existing[1] = minOf(existing[1], top)
+                                    existing[2] = maxOf(existing[2], right)
+                                    existing[3] = maxOf(existing[3], bottom)
+                                }
+                            }
+                            for ((_, bounds) in lineBounds) {
+                                drawRoundRect(
+                                    color = goldColor.copy(alpha = 0.13f),
+                                    topLeft = Offset(bounds[0] - hPad, bounds[1] - vPad),
+                                    size = Size(
+                                        (bounds[2] - bounds[0]) + hPad * 2f,
+                                        (bounds[3] - bounds[1]) + vPad * 2f
+                                    ),
+                                    cornerRadius = corner
+                                )
+                            }
+                        }
+                    }
+
+                    // Second pass: per-word states (veiled lines, current underline, missed dash, hinted pill)
                     for (span in block.wordSpans) {
                         val needsDraw = span.isHidden ||
                             span.state == WordState.CURRENT ||
@@ -438,7 +507,6 @@ private fun MushafContinuousBlock(
                         val safeStart = span.start.coerceIn(0, textLen - 1)
                         val safeEnd = (span.end - 1).coerceIn(safeStart, textLen - 1)
 
-                        // Group character boxes per line so wrapped words stay crisp in RTL
                         val lineBounds = mutableMapOf<Int, FloatArray>()
                         for (i in safeStart..safeEnd) {
                             val line = layout.getLineForOffset(i)
@@ -467,32 +535,29 @@ private fun MushafContinuousBlock(
 
                             when {
                                 span.isHidden -> {
-                                    val pillColor = if (span.state == WordState.CURRENT) {
-                                        semantic.currentWordBg
+                                    val baseLineY = y + h * 0.72f
+                                    val padX = 2.5.dp.toPx()
+                                    if (span.state == WordState.CURRENT) {
+                                        drawRoundRect(
+                                            color = goldColor.copy(alpha = 0.16f),
+                                            topLeft = Offset(x, y + h * 0.14f),
+                                            size = Size(w, h * 0.68f),
+                                            cornerRadius = corner
+                                        )
+                                        drawLine(
+                                            color = semantic.currentUnderline,
+                                            start = Offset(x + padX, baseLineY),
+                                            end = Offset(x + w - padX, baseLineY),
+                                            strokeWidth = 2.4.dp.toPx()
+                                        )
                                     } else {
-                                        semantic.hiddenPill
+                                        drawLine(
+                                            color = goldColor.copy(alpha = 0.44f),
+                                            start = Offset(x + padX, baseLineY),
+                                            end = Offset(x + w - padX, baseLineY),
+                                            strokeWidth = 1.5.dp.toPx()
+                                        )
                                     }
-                                    val borderColor = if (span.state == WordState.CURRENT) {
-                                        semantic.currentUnderline.copy(alpha = 0.7f)
-                                    } else {
-                                        semantic.hiddenPillBorder
-                                    }
-                                    // Slightly tighter vertical veil to match calm Tarteel look
-                                    val veilTop = y + h * 0.14f
-                                    val veilH = h * 0.72f
-                                    drawRoundRect(
-                                        color = pillColor,
-                                        topLeft = Offset(x, veilTop),
-                                        size = Size(w, veilH),
-                                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-                                    )
-                                    drawRoundRect(
-                                        color = borderColor,
-                                        topLeft = Offset(x, veilTop),
-                                        size = Size(w, veilH),
-                                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
-                                        style = Stroke(width = 0.8.dp.toPx())
-                                    )
                                 }
 
                                 span.state == WordState.CURRENT -> {
@@ -570,47 +635,51 @@ private fun MushafSurahRibbon(
 ) {
     val gold = MaterialTheme.colorScheme.secondary
     val primary = MaterialTheme.colorScheme.primary
-    val borderColor = if (isActive) primary.copy(alpha = 0.65f) else gold.copy(alpha = 0.48f)
+    val borderColor = if (isActive) gold.copy(alpha = 0.72f) else gold.copy(alpha = 0.55f)
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isActive) 0.55f else 0.25f),
-                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.52f),
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isActive) 0.55f else 0.25f)
-                    )
-                )
+                if (isActive) primary.copy(alpha = 0.11f) else gold.copy(alpha = 0.08f)
             )
-            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .border(1.2.dp, borderColor, RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+            .padding(3.dp)
     ) {
-        OrnamentDiamond(color = if (isActive) primary else gold)
-        Text(
-            text = "سُورَةُ $nameArabic",
-            fontFamily = AmiriFontFamily,
-            fontSize = 22.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center
-        )
-        OrnamentDiamond(color = if (isActive) primary else gold)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.7.dp, gold.copy(alpha = 0.35f), RoundedCornerShape(4.dp)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            ArabesqueSideOrnament(
+                color = gold,
+                flipHorizontal = false,
+                modifier = Modifier
+                    .width(58.dp)
+                    .height(44.dp)
+            )
+            Text(
+                text = "سُورَةُ $nameArabic",
+                fontFamily = AmiriFontFamily,
+                fontSize = 23.sp,
+                fontWeight = FontWeight.Bold,
+                color = gold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+            ArabesqueSideOrnament(
+                color = gold,
+                flipHorizontal = true,
+                modifier = Modifier
+                    .width(58.dp)
+                    .height(44.dp)
+            )
+        }
     }
-}
-
-@Composable
-private fun OrnamentDiamond(color: Color) {
-    Box(
-        modifier = Modifier
-            .size(10.dp)
-            .rotate(45f)
-            .border(1.2.dp, color.copy(alpha = 0.75f), RoundedCornerShape(2.dp))
-            .padding(2.dp)
-            .background(color.copy(alpha = 0.45f), CircleShape)
-    )
 }

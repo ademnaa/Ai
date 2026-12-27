@@ -78,56 +78,37 @@ fun SurahOrnamentalBanner(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            tonalElevation = 3.dp,
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-            ),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.primary,
+            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(114.dp)
+                .height(112.dp)
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                AsyncImage(
-                    model = R.drawable.img_surah_banner,
-                    contentDescription = stringResource(R.string.cd_surah_banner),
-                    placeholder = previewPainter,
-                    error = previewPainter,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                // Gentle dark gradient scrim for crisp ivory Arabic contrast
+            Row(modifier = Modifier.fillMaxSize()) {
+                // Bold architectural gold/secondary start stripe
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0x66042E20),
-                                    Color(0x99042E20)
-                                )
-                            )
-                        )
+                        .size(width = 7.dp, height = 112.dp)
+                        .background(MaterialTheme.colorScheme.secondary)
                 )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = "سُورَةُ ${surah.nameArabic}",
-                        fontFamily = AmiriFontFamily,
-                        fontSize = 30.sp,
-                        lineHeight = 40.sp,
-                        color = Color(0xFFFBF8F1)
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    AsyncImage(
+                        model = R.drawable.img_surah_banner,
+                        contentDescription = stringResource(R.string.cd_surah_banner),
+                        placeholder = previewPainter,
+                        error = previewPainter,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(0.28f)
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.Start,
+                        verticalArrangement = Arrangement.Center
                     ) {
                         val revText = if (surah.revelationType == RevelationType.MECCAN) {
                             stringResource(R.string.revelation_meccan)
@@ -139,17 +120,45 @@ fun SurahOrnamentalBanner(
                         } else {
                             stringResource(R.string.surah_verses_count_singular, surah.verseCount)
                         }
-                        Text(
-                            text = "$revText  •  $countText",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFFEBD39D)
-                        )
-                        if (isOffline) {
-                            Icon(
-                                imageVector = Icons.Rounded.OfflinePin,
-                                contentDescription = stringResource(R.string.badge_offline),
-                                tint = Color(0xFFB5EAD5),
-                                modifier = Modifier.size(16.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "سُورَةُ ${surah.nameArabic}",
+                                fontFamily = AmiriFontFamily,
+                                fontSize = 31.sp,
+                                lineHeight = 40.sp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            if (isOffline) {
+                                Icon(
+                                    imageVector = Icons.Rounded.OfflinePin,
+                                    contentDescription = stringResource(R.string.badge_offline),
+                                    tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.secondary
+                            ) {
+                                Text(
+                                    text = revText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Text(
+                                text = countText,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
                             )
                         }
                     }
@@ -161,11 +170,11 @@ fun SurahOrnamentalBanner(
             Text(
                 text = stringResource(R.string.bismillah),
                 fontFamily = AmiriFontFamily,
-                fontSize = 25.sp,
-                lineHeight = 42.sp,
-                color = MaterialTheme.colorScheme.primary,
+                fontSize = 26.sp,
+                lineHeight = 44.sp,
+                color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
             )
         }
     }
@@ -196,14 +205,25 @@ fun AyahCard(
 
     Surface(
         onClick = onAyahClick,
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor),
-        tonalElevation = if (isActive) 2.dp else 0.dp,
-        modifier = modifier.fillMaxWidth()
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(if (isActive) 1.6.dp else 1.dp, borderColor),
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .drawBehind {
+                if (isActive || ayah.isCompleted) {
+                    val accent = if (ayah.isCompleted) semanticColors.matchedWord else semanticColors.currentUnderline
+                    drawRect(
+                        color = accent,
+                        topLeft = Offset(size.width - 5.dp.toPx(), 0f),
+                        size = androidx.compose.ui.geometry.Size(5.dp.toPx(), size.height)
+                    )
+                }
+            }
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Card header: ayah ornamental number badge + completion/hint chip
@@ -282,29 +302,25 @@ private fun AyahNumberMedallion(
     isActive: Boolean
 ) {
     val bgColor = when {
-        isCompleted -> MaterialTheme.colorScheme.primaryContainer
-        isActive -> MaterialTheme.colorScheme.secondaryContainer
+        isCompleted -> MaterialTheme.colorScheme.primary
+        isActive -> MaterialTheme.colorScheme.secondary
         else -> MaterialTheme.colorScheme.surfaceContainer
     }
     val textColor = when {
-        isCompleted -> MaterialTheme.colorScheme.onPrimaryContainer
-        isActive -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+        isCompleted -> MaterialTheme.colorScheme.onPrimary
+        isActive -> MaterialTheme.colorScheme.onSecondary
+        else -> MaterialTheme.colorScheme.onSurface
     }
 
     Box(
         modifier = Modifier
             .size(34.dp)
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
             .border(
                 width = 1.dp,
-                color = if (isActive) {
-                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
-                },
-                shape = CircleShape
+                color = if (isCompleted || isActive) bgColor else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(8.dp)
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -343,8 +359,8 @@ private fun RecitationWordChip(
 
     val bgColor by animateColorAsState(
         targetValue = when {
-            isHidden && word.state == WordState.CURRENT -> semantic.currentWordBg
-            isHidden -> semantic.hiddenPill
+            isHidden && word.state == WordState.CURRENT -> semantic.currentWordBg.copy(alpha = 0.25f)
+            isHidden -> Color.Transparent
             word.state == WordState.MATCHED -> semantic.matchedBg
             word.state == WordState.MISSED -> semantic.missedBg
             word.state == WordState.HINTED -> semantic.hintedBg
@@ -356,41 +372,31 @@ private fun RecitationWordChip(
     )
 
     val isClickable = isHidden || word.state == WordState.MISSED || word.state == WordState.HINTED
-    val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val underlineColor = when {
         word.state == WordState.MISSED -> semantic.missedWord
+        isHidden && word.state == WordState.CURRENT -> semantic.currentUnderline
+        isHidden -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
         word.state == WordState.CURRENT && isActiveAyah -> semantic.currentUnderline
         else -> Color.Transparent
     }
 
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
-            .then(
-                if (isHidden) {
-                    Modifier.border(
-                        width = 1.dp,
-                        color = if (word.state == WordState.CURRENT) {
-                            semantic.currentUnderline.copy(alpha = 0.7f)
-                        } else {
-                            semantic.hiddenPillBorder
-                        },
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                } else {
-                    Modifier
-                }
-            )
             .drawBehind {
                 if (underlineColor != Color.Transparent) {
-                    val strokePx = if (word.state == WordState.MISSED) 2.2.dp.toPx() else 2.dp.toPx()
-                    val y = size.height - 2.dp.toPx()
+                    val strokePx = when {
+                        word.state == WordState.MISSED -> 2.2.dp.toPx()
+                        word.state == WordState.CURRENT -> 2.4.dp.toPx()
+                        else -> 1.6.dp.toPx()
+                    }
+                    val y = if (isHidden) size.height * 0.78f else size.height - 2.dp.toPx()
                     drawLine(
                         color = underlineColor,
-                        start = Offset(8.dp.toPx(), y),
-                        end = Offset(size.width - 8.dp.toPx(), y),
+                        start = Offset(4.dp.toPx(), y),
+                        end = Offset(size.width - 4.dp.toPx(), y),
                         strokeWidth = strokePx,
                         pathEffect = if (word.state == WordState.MISSED) {
                             PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
@@ -403,8 +409,8 @@ private fun RecitationWordChip(
             .then(
                 if (isClickable) Modifier.clickable(onClick = onClick) else Modifier
             )
-            .padding(horizontal = if (isHidden) 10.dp else 5.dp, vertical = 2.dp)
-            .widthIn(min = if (isHidden) 48.dp else 0.dp),
+            .padding(horizontal = if (isHidden) 6.dp else 5.dp, vertical = 2.dp)
+            .widthIn(min = if (isHidden) 44.dp else 0.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -413,13 +419,7 @@ private fun RecitationWordChip(
             fontSize = fontSizeSp.sp,
             lineHeight = (fontSizeSp * 1.65f).sp,
             color = textColor,
-            modifier = when {
-                isHidden && supportsBlur -> Modifier
-                    .blur(12.dp)
-                    .alpha(0.32f)
-                isHidden -> Modifier.alpha(0f)
-                else -> Modifier
-            }
+            modifier = if (isHidden) Modifier.alpha(0f) else Modifier
         )
     }
 }

@@ -1,39 +1,34 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Spellcheck
-import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,21 +37,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.UserProgressData
 import com.example.data.model.RecitationMode
-import com.example.data.model.RecitationViewMode
 import com.example.data.model.SurahInfo
+import com.example.ui.theme.AmiriFontFamily
 
-/**
- * Calm, minimalist Tarteel-inspired top header giving maximum vertical breathing room
- * to the authentic Mushaf reading canvas.
- */
 @Composable
 fun RecitationHeader(
     currentSurah: SurahInfo,
@@ -77,212 +72,161 @@ fun RecitationHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Row 1: Balanced 2 squircle actions | Centered Gold Surah Title | 2 squircle actions
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Compact Surah picker pill showing Surah name + Mushaf page number
-            Surface(
-                onClick = onSelectSurahClick,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HeaderSquircleButton(
+                    icon = if (isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                    contentDescription = stringResource(R.string.action_toggle_theme),
+                    tint = MaterialTheme.colorScheme.secondary,
+                    testTag = "theme_toggle_button",
+                    onClick = onToggleTheme
+                )
+                HeaderSquircleButton(
+                    icon = Icons.Rounded.BookmarkBorder,
+                    contentDescription = "عرض صور المصحف الحقيقي",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    testTag = "open_real_mushaf_button",
+                    onClick = onOpenRealMushaf
+                )
+            }
+
+            Column(
                 modifier = Modifier
-                    .weight(1f, fill = false)
-                    .height(48.dp)
-                    .testTag("surah_selector_button")
+                    .weight(1f)
+                    .padding(horizontal = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onSelectSurahClick)
+                    .padding(vertical = 2.dp)
+                    .testTag("surah_selector_button"),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 14.dp, end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = currentSurah.nameArabic,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = "سورة ${currentSurah.nameArabic}",
+                        fontFamily = AmiriFontFamily,
+                        fontSize = 23.sp,
+                        lineHeight = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.secondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "• ص ${currentPage.toArabicDigits()}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+                    Spacer(modifier = Modifier.width(2.dp))
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = stringResource(R.string.cd_surah_selector),
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
+                Text(
+                    text = "صفحة ${currentPage.toArabicDigits()} • ${currentSurah.verseCount.toArabicDigits()} آيات",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onOpenRealMushaf,
-                    modifier = Modifier.testTag("open_real_mushaf_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                        contentDescription = "عرض صور المصحف الحقيقي",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onToggleViewMode,
-                    modifier = Modifier.testTag("view_mode_toggle_button")
-                ) {
-                    Icon(
-                        imageVector = if (progress.viewMode == RecitationViewMode.MUSHAF) {
-                            Icons.Rounded.ViewAgenda
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box {
+                    HeaderSquircleButton(
+                        icon = Icons.Rounded.Spellcheck,
+                        contentDescription = "مصحّح الأخطاء والتشكيل",
+                        tint = if (unresolvedMistakes > 0) {
+                            MaterialTheme.colorScheme.tertiary
                         } else {
-                            Icons.AutoMirrored.Rounded.MenuBook
+                            MaterialTheme.colorScheme.onSurface
                         },
-                        contentDescription = if (progress.viewMode == RecitationViewMode.MUSHAF) {
-                            "التبديل إلى عرض البطاقات"
+                        borderColor = if (unresolvedMistakes > 0) {
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)
                         } else {
-                            "التبديل إلى التسميع على صفحة المصحف"
+                            MaterialTheme.colorScheme.outlineVariant
                         },
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
+                        testTag = "error_corrector_button",
+                        onClick = onOpenErrorCorrector
                     )
-                }
-
-                IconButton(
-                    onClick = onOpenErrorCorrector,
-                    modifier = Modifier.testTag("error_corrector_button")
-                ) {
-                    BadgedBox(
-                        badge = {
-                            if (unresolvedMistakes > 0) {
-                                Badge(containerColor = MaterialTheme.colorScheme.tertiary) {
-                                    Text(unresolvedMistakes.toString())
-                                }
-                            }
+                    if (unresolvedMistakes > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset(x = (-3).dp, y = (-3).dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.tertiary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = unresolvedMistakes.coerceAtMost(9).toArabicDigits(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onTertiary
+                            )
                         }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Spellcheck,
-                            contentDescription = "مصحّح الأخطاء والتشكيل",
-                            tint = if (unresolvedMistakes > 0) {
-                                MaterialTheme.colorScheme.tertiary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(22.dp)
-                        )
                     }
                 }
 
-                IconButton(
-                    onClick = onToggleTheme,
-                    modifier = Modifier.testTag("theme_toggle_button")
-                ) {
-                    Icon(
-                        imageVector = if (isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                        contentDescription = stringResource(R.string.action_toggle_theme),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
-        }
-
-        // Sleek single-row control strip: Mode Toggle (left/start) + Compact Goal/Streak Pill (end)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            CompactModeToggle(
-                selectedMode = mode,
-                onModeSelected = onModeChanged,
-                modifier = Modifier.weight(1f)
-            )
-
-            CompactGoalChip(
-                dailyRead = progress.dailyAyahsRead,
-                dailyGoal = progress.dailyGoal,
-                streakDays = progress.streakDays,
-                onClick = onDailyGoalClick
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactGoalChip(
-    dailyRead: Int,
-    dailyGoal: Int,
-    streakDays: Int,
-    onClick: () -> Unit
-) {
-    val safeGoal = dailyGoal.coerceAtLeast(1)
-    val ratio by animateFloatAsState(
-        targetValue = (dailyRead.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f),
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 260f),
-        label = "goal_ratio"
-    )
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .height(48.dp)
-            .testTag("daily_goal_button")
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (streakDays > 0) {
-                    Icon(
-                        imageVector = Icons.Outlined.LocalFireDepartment,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-                Text(
-                    text = "${dailyRead.toArabicDigits()}/${safeGoal.toArabicDigits()}",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = if (dailyRead >= safeGoal) {
+                HeaderSquircleButton(
+                    icon = Icons.Rounded.Tune,
+                    contentDescription = "الورد اليومي وحجم الخط (${progress.dailyAyahsRead}/${progress.dailyGoal})",
+                    tint = if (progress.dailyAyahsRead >= progress.dailyGoal) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurface
-                    }
+                    },
+                    testTag = "daily_goal_button",
+                    onClick = onDailyGoalClick
                 )
             }
-            Spacer(modifier = Modifier.height(3.dp))
-            Box(
+        }
+
+        // Row 2: Luxury Segmented Pill Mode Switcher (وضع التتبع / وضع الحفظ)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
                 modifier = Modifier
-                    .width(52.dp)
-                    .height(3.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(ratio)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
+                SegmentedModeTab(
+                    label = stringResource(R.string.mode_tracking),
+                    icon = Icons.Rounded.Visibility,
+                    selected = mode == RecitationMode.TRACKING,
+                    testTag = "mode_tracking_button",
+                    onClick = { onModeChanged(RecitationMode.TRACKING) },
+                    modifier = Modifier.weight(1f)
+                )
+                SegmentedModeTab(
+                    label = stringResource(R.string.mode_memorization),
+                    icon = Icons.Rounded.Psychology,
+                    selected = mode == RecitationMode.MEMORIZATION,
+                    testTag = "mode_memorization_button",
+                    onClick = { onModeChanged(RecitationMode.MEMORIZATION) },
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -290,87 +234,98 @@ private fun CompactGoalChip(
 }
 
 @Composable
-private fun CompactModeToggle(
-    selectedMode: RecitationMode,
-    onModeSelected: (RecitationMode) -> Unit,
-    modifier: Modifier = Modifier
+private fun HeaderSquircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant
 ) {
     Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .size(48.dp)
+            .testTag(testTag)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            ModeSegmentItem(
-                label = stringResource(R.string.mode_tracking),
-                icon = Icons.Rounded.Visibility,
-                selected = selectedMode == RecitationMode.TRACKING,
-                testTag = "mode_tracking_button",
-                onClick = { onModeSelected(RecitationMode.TRACKING) },
-                modifier = Modifier.weight(1f)
-            )
-            ModeSegmentItem(
-                label = stringResource(R.string.mode_memorization),
-                icon = Icons.Rounded.VisibilityOff,
-                selected = selectedMode == RecitationMode.MEMORIZATION,
-                testTag = "mode_memorization_button",
-                onClick = { onModeSelected(RecitationMode.MEMORIZATION) },
-                modifier = Modifier.weight(1f)
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
             )
         }
     }
 }
 
 @Composable
-private fun ModeSegmentItem(
+private fun SegmentedModeTab(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     selected: Boolean,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-        animationSpec = tween(200),
-        label = "mode_bg"
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
+        animationSpec = tween(180),
+        label = "seg_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.outline else Color.Transparent,
+        animationSpec = tween(180),
+        label = "seg_border"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(200),
-        label = "mode_fg"
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(180),
+        label = "seg_fg"
     )
 
     Box(
         modifier = modifier
-            .height(42.dp)
-            .clip(CircleShape)
-            .background(containerColor)
+            .height(44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(17.dp)
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
                 color = contentColor,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp)
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
+                    .background(MaterialTheme.colorScheme.primary)
             )
         }
     }

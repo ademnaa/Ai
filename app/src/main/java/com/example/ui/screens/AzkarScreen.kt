@@ -46,7 +46,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -57,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AzkarCatalog
 import com.example.data.model.DhikrItem
+import com.example.ui.components.drawIslamicMandalaRosette
 import com.example.ui.components.toArabicDigits
 import com.example.ui.theme.AmiriFontFamily
 
@@ -118,8 +122,8 @@ fun AzkarScreen(
         item {
             Text(
                 text = "الأذكار والأدعية اليومية",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.secondary
             )
             Text(
                 text = "حصن المسلم الكامل • تعمل بلا إنترنت",
@@ -128,58 +132,62 @@ fun AzkarScreen(
             )
         }
 
-        // Featured Hero Card: Full Dua Khatm Al-Quran
+        // Luxury Emerald Gradient Hero Card: Full Dua Khatm Al-Quran
         item {
+            val gold = MaterialTheme.colorScheme.secondary
             Surface(
                 onClick = { showDuaKhatm = true },
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(18.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.2.dp, gold.copy(alpha = 0.65f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("open_dua_khatm_card")
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
-                                )
-                            )
-                        )
-                        .padding(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "دعاء ختم القرآن الكريم",
-                                fontFamily = AmiriFontFamily,
-                                fontSize = 23.sp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = "النص الكامل بالتشكيل • جاهز للقراءة والمشاركة",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(30.dp)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF1A664C), Color(0xFF0C3426))
+                        ),
+                        RoundedCornerShape(18.dp)
+                    )
+                    .drawBehind {
+                        drawIslamicMandalaRosette(
+                            center = Offset(size.width * 0.14f, size.height * 0.5f),
+                            outerRadius = size.minDimension * 0.72f,
+                            color = Color.White.copy(alpha = 0.08f),
+                            strokePx = 1.dp.toPx()
                         )
                     }
+                    .testTag("open_dua_khatm_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "دعاء ختم القرآن الكريم",
+                            fontFamily = AmiriFontFamily,
+                            fontSize = 25.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "النص الكامل بالتشكيل • جاهز للقراءة والمشاركة",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.90f)
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = gold,
+                        modifier = Modifier.size(30.dp)
+                    )
                 }
             }
         }
@@ -272,16 +280,15 @@ private fun DhikrCard(
                 onTap()
             }
         },
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (isDone) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            MaterialTheme.colorScheme.surfaceContainerLowest
         },
         border = BorderStroke(
-            1.dp,
-            if (isDone) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outlineVariant
+            if (isDone) 1.5.dp else 1.1.dp,
+            if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -310,8 +317,12 @@ private fun DhikrCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    shape = CircleShape,
-                    color = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    )
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -329,7 +340,7 @@ private fun DhikrCard(
                         Text(
                             text = "${count.toArabicDigits()} / ${item.targetCount.toArabicDigits()}",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = if (isDone) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
+                            color = if (isDone) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }

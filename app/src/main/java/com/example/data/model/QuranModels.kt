@@ -98,9 +98,9 @@ enum class QuizType {
 }
 
 enum class QuizScope {
-    ALL_QURAN,
-    JUZ_AMMA,
-    CURRENT_SURAH
+    ALL_MEMORIZED,
+    MEMORIZED_JUZS,
+    CURRENT_SURAH_MEMORIZED
 }
 
 data class QuizQuestion(

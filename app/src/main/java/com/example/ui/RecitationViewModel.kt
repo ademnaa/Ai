@@ -31,10 +31,26 @@ import com.example.data.network.OnlinePrayerResult
 import com.example.data.network.OnlineTafsirResult
 import com.example.data.repository.QuranRepository
 import com.example.notifications.ReminderScheduler
+import com.example.data.local.OfflinePackManager
+import com.example.data.local.StudyLibraryStore
+import com.example.data.model.AudioClipEntry
+import com.example.data.model.BookmarkEntry
+import com.example.data.model.BookmarkFolder
+import com.example.data.model.OfflinePackDescriptor
+import com.example.data.model.OfflinePackState
+import com.example.data.model.StorageSummary
+import com.example.data.model.StudyLibraryData
 import com.example.speech.ArabicNormalizer
+import com.example.speech.CommandCandidate
+import com.example.speech.RawSpeechUtterance
 import com.example.speech.RecitationMatcher
 import com.example.speech.SpeechEvent
 import com.example.speech.SpeechRecognitionManager
+import com.example.speech.VoiceCaptureMode
+import com.example.speech.VoiceCommand
+import com.example.speech.VoiceCommandPipeline
+import com.example.speech.VoiceDecision
+import com.example.speech.VoicePipelineState
 import com.example.speech.WordCursor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,12 +76,13 @@ data class QuizSessionState(
     val isActive: Boolean = false,
     val isLoading: Boolean = false,
     val type: QuizType = QuizType.COMPLETE_WORD,
-    val scope: QuizScope = QuizScope.ALL_QURAN,
+    val scope: QuizScope = QuizScope.ALL_MEMORIZED,
     val questions: List<QuizQuestion> = emptyList(),
     val currentIndex: Int = 0,
     val selectedOptionIndex: Int? = null,
     val correctCount: Int = 0,
-    val isFinished: Boolean = false
+    val isFinished: Boolean = false,
+    val emptyScopeNotice: Boolean = false
 ) {
     val currentQuestion: QuizQuestion? get() = questions.getOrNull(currentIndex)
 }
@@ -107,7 +124,15 @@ data class RecitationUiState(
     val isRefreshingPrayers: Boolean = false,
     val prayerSyncMessage: String? = null,
     val audioState: AudioPlaybackState = AudioPlaybackState.Idle,
-    val tafsirSheet: TafsirSheetState? = null
+    val tafsirSheet: TafsirSheetState? = null,
+    // Track 1: Voice accuracy pipeline state machine
+    val voicePipelineState: VoicePipelineState = VoicePipelineState.Idle,
+    val showRecitationTrainer: Boolean = false,
+    // Track 2: Study folders/notes/clips & offline packs
+    val studyLibrary: StudyLibraryData = StudyLibraryData(),
+    val offlinePacks: List<OfflinePackDescriptor> = emptyList(),
+    val offlinePackStates: Map<String, OfflinePackState> = emptyMap(),
+    val storageSummary: StorageSummary = StorageSummary()
 ) {
     val unresolvedMistakeCount: Int get() = mistakes.count { !it.resolved }
 }
@@ -119,6 +144,9 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     private val mistakeStore = MistakeStore(application)
     private val onlineService = IslamicOnlineService(application)
     private val audioPlayer = QuranAudioPlayer()
+    private val voicePipeline = VoiceCommandPipeline()
+    private val studyStore = StudyLibraryStore(application)
+    private val offlinePackManager = OfflinePackManager(application)
 
     private val _uiState = MutableStateFlow(RecitationUiState())
     val uiState: StateFlow<RecitationUiState> = _uiState.asStateFlow()
@@ -127,6 +155,7 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     private var utteranceBaseAyahs: List<Ayah>? = null
     private val sessionCompletedAyahKeys = mutableSetOf<String>()
     private var lastSyncedCityAndMethod: Pair<String, String>? = null
+    private var lastOfflineReciterId: String? = null
 
     private val speechManager = SpeechRecognitionManager(application) { event ->
         handleSpeechEvent(event)
@@ -139,9 +168,36 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         viewModelScope.launch {
+            voicePipeline.pipelineState.collect { vpState ->
+                _uiState.update { it.copy(voicePipelineState = vpState) }
+            }
+        }
+        viewModelScope.launch {
+            offlinePackManager.packStates.collect { states ->
+                _uiState.update { it.copy(offlinePackStates = states) }
+            }
+        }
+        viewModelScope.launch {
+            offlinePackManager.storageSummary.collect { summary ->
+                _uiState.update { it.copy(storageSummary = summary) }
+            }
+        }
+        viewModelScope.launch {
             preferences.progressFlow.collect { progressData ->
                 speechManager.setSensitivity(progressData.speechSensitivityLevel)
+                val captureMode = runCatching {
+                    VoiceCaptureMode.valueOf(progressData.voiceCaptureMode)
+                }.getOrDefault(VoiceCaptureMode.AUTO_CONTINUOUS)
+                speechManager.setCaptureMode(captureMode)
+                voicePipeline.setNoiseFilterEnabled(progressData.voiceNoiseFilterEnabled)
                 _uiState.update { it.copy(progress = progressData) }
+                if (lastOfflineReciterId != progressData.selectedReciterId) {
+                    lastOfflineReciterId = progressData.selectedReciterId
+                    _uiState.update {
+                        it.copy(offlinePacks = offlinePackManager.availablePacksForReciter(progressData.selectedReciterId))
+                    }
+                    offlinePackManager.refreshDiskStatus(progressData.selectedReciterId)
+                }
                 val key = progressData.selectedCityId to progressData.prayerCalcMethodId
                 if (lastSyncedCityAndMethod != key) {
                     lastSyncedCityAndMethod = key
@@ -160,6 +216,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch {
             val initialProgress = preferences.progressFlow.first()
+            val library = studyStore.load(initialProgress.bookmarkedPages)
+            _uiState.update { it.copy(studyLibrary = library) }
             if (initialProgress.viewMode == RecitationViewMode.MUSHAF ||
                 initialProgress.viewMode == RecitationViewMode.REAL_MUSHAF
             ) {
@@ -427,7 +485,11 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setMode(mode: RecitationMode) {
-        _uiState.update { it.copy(mode = mode) }
+        _uiState.update { it.copy(mode = mode, statusMessage = null, isErrorStatus = false) }
+    }
+
+    fun dismissStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null, isErrorStatus = false) }
     }
 
     fun updateSearchQuery(query: String) {
@@ -451,6 +513,9 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         }
         audioPlayer.stop()
         speechManager.setSensitivity(_uiState.value.progress.speechSensitivityLevel)
+        val offlineNow = !speechManager.isNetworkConnected()
+        voicePipeline.setOfflineMode(offlineNow)
+        voicePipeline.onListeningStarted()
         snapshotAnchorFromCurrentState()
         _uiState.update {
             it.copy(
@@ -465,6 +530,7 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
     fun stopListening() {
         speechManager.stopListening()
+        voicePipeline.onListeningStopped()
         utteranceBaseAyahs = null
         utteranceAnchorCursor = WordCursor(_uiState.value.activeAyahIndex, _uiState.value.activeWordIndex)
         _uiState.update {
@@ -473,6 +539,239 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 audioLevel = 0f,
                 liveTranscript = ""
             )
+        }
+    }
+
+    fun toggleVoiceCaptureMode() {
+        val current = runCatching {
+            VoiceCaptureMode.valueOf(_uiState.value.progress.voiceCaptureMode)
+        }.getOrDefault(VoiceCaptureMode.AUTO_CONTINUOUS)
+        val next = if (current == VoiceCaptureMode.AUTO_CONTINUOUS) {
+            VoiceCaptureMode.PUSH_TO_TALK
+        } else {
+            VoiceCaptureMode.AUTO_CONTINUOUS
+        }
+        speechManager.setCaptureMode(next)
+        viewModelScope.launch { preferences.setVoiceCaptureMode(next.name) }
+    }
+
+    fun confirmVoiceSuggestion(candidate: CommandCandidate) {
+        val decision = voicePipeline.onSuggestionConfirmed(candidate, System.currentTimeMillis())
+        if (decision is VoiceDecision.Execute) {
+            executeVoiceCommand(decision.candidate.command)
+        }
+    }
+
+    fun dismissVoiceSuggestions() {
+        voicePipeline.onSuggestionDismissed()
+    }
+
+    fun retryVoiceCommand() {
+        startListening()
+    }
+
+    // Smart Recitation Trainer actions
+    fun openRecitationTrainer() {
+        _uiState.update { it.copy(showRecitationTrainer = true) }
+    }
+
+    fun dismissRecitationTrainer() {
+        _uiState.update { it.copy(showRecitationTrainer = false) }
+    }
+
+    fun startRecitationTraining(
+        startAyah: Int,
+        endAyah: Int,
+        repeatsPerAyah: Int,
+        speed: Float,
+        pauseSec: Int
+    ) {
+        val state = _uiState.value
+        val reciter = RecitersCatalog.findById(state.progress.selectedReciterId)
+        if (state.isListening) stopListening()
+        viewModelScope.launch {
+            preferences.setAudioPlaybackSpeed(speed)
+            preferences.setPauseForReciteSeconds(pauseSec)
+        }
+        audioPlayer.playRange(
+            reciter = reciter,
+            surahNumber = state.currentSurah.number,
+            surahName = state.currentSurah.nameArabic,
+            startAyah = startAyah,
+            endAyah = endAyah,
+            repeatsPerAyah = repeatsPerAyah,
+            speed = speed,
+            pauseSecondsForRecite = pauseSec,
+            localFileResolver = offlinePackManager::resolveLocalAyahFile
+        )
+    }
+
+    // Categorized Study Library (Folders, Notes, Audio Clips)
+    fun addBookmarkFolder(nameArabic: String) {
+        val folder = BookmarkFolder(id = UUID.randomUUID().toString(), nameArabic = nameArabic)
+        val updated = _uiState.value.studyLibrary.copy(
+            folders = _uiState.value.studyLibrary.folders + folder
+        )
+        _uiState.update { it.copy(studyLibrary = updated) }
+        viewModelScope.launch { studyStore.save(updated) }
+    }
+
+    fun addNoteBookmark(
+        folderId: String,
+        page: Int,
+        surahNumber: Int,
+        surahName: String,
+        note: String,
+        ayahNumber: Int? = null
+    ) {
+        val entry = BookmarkEntry(
+            id = UUID.randomUUID().toString(),
+            folderId = folderId,
+            pageNumber = page.coerceIn(1, 604),
+            surahNumber = surahNumber,
+            surahNameArabic = surahName,
+            ayahNumber = ayahNumber,
+            note = note
+        )
+        val updated = _uiState.value.studyLibrary.copy(
+            bookmarks = listOf(entry) + _uiState.value.studyLibrary.bookmarks
+        )
+        _uiState.update { it.copy(studyLibrary = updated) }
+        viewModelScope.launch {
+            studyStore.save(updated)
+            if (page !in _uiState.value.progress.bookmarkedPages) {
+                preferences.toggleBookmarkPage(page)
+            }
+        }
+    }
+
+    fun saveAudioClip(title: String, startAyah: Int, endAyah: Int, speed: Float, pauseSec: Int) {
+        val state = _uiState.value
+        val clip = AudioClipEntry(
+            id = UUID.randomUUID().toString(),
+            folderId = StudyLibraryData.DEFAULT_CLIPS_FOLDER_ID,
+            titleArabic = title,
+            reciterId = state.progress.selectedReciterId,
+            surahNumber = state.currentSurah.number,
+            surahNameArabic = state.currentSurah.nameArabic,
+            startAyah = startAyah,
+            endAyah = endAyah,
+            speed = speed,
+            pauseForReciteSec = pauseSec
+        )
+        val updated = state.studyLibrary.copy(audioClips = listOf(clip) + state.studyLibrary.audioClips)
+        _uiState.update {
+            it.copy(
+                studyLibrary = updated,
+                statusMessage = "تم حفظ المقطع الصوتي في مجلد مقاطع الحفظ",
+                isErrorStatus = false
+            )
+        }
+        viewModelScope.launch { studyStore.save(updated) }
+    }
+
+    fun playAudioClip(clip: AudioClipEntry) {
+        if (_uiState.value.isListening) stopListening()
+        val reciter = RecitersCatalog.findById(clip.reciterId)
+        audioPlayer.playRange(
+            reciter = reciter,
+            surahNumber = clip.surahNumber,
+            surahName = clip.surahNameArabic,
+            startAyah = clip.startAyah,
+            endAyah = clip.endAyah,
+            repeatsPerAyah = 3,
+            speed = clip.speed,
+            pauseSecondsForRecite = clip.pauseForReciteSec,
+            localFileResolver = offlinePackManager::resolveLocalAyahFile
+        )
+    }
+
+    fun deleteBookmarkEntry(id: String) {
+        val updated = _uiState.value.studyLibrary.copy(
+            bookmarks = _uiState.value.studyLibrary.bookmarks.filterNot { it.id == id }
+        )
+        _uiState.update { it.copy(studyLibrary = updated) }
+        viewModelScope.launch { studyStore.save(updated) }
+    }
+
+    fun deleteAudioClip(id: String) {
+        val updated = _uiState.value.studyLibrary.copy(
+            audioClips = _uiState.value.studyLibrary.audioClips.filterNot { it.id == id }
+        )
+        _uiState.update { it.copy(studyLibrary = updated) }
+        viewModelScope.launch { studyStore.save(updated) }
+    }
+
+    // Real Offline Packs Manager actions
+    fun startOrResumeOfflinePack(descriptor: OfflinePackDescriptor) =
+        offlinePackManager.startOrResumePack(descriptor)
+
+    fun pauseOfflinePack(packId: String) =
+        offlinePackManager.pausePack(packId)
+
+    fun deleteOfflinePack(descriptor: OfflinePackDescriptor) =
+        offlinePackManager.deletePack(descriptor)
+
+    fun openTafsirForMushafPage() {
+        val state = _uiState.value
+        val firstAyahOnPage = state.ayahs.firstOrNull { it.page == state.currentMushafPage }
+            ?: state.ayahs.getOrNull(state.activeAyahIndex)
+        val surahNum = firstAyahOnPage?.surahNumber ?: state.currentSurah.number
+        val surahInfo = SurahCatalog.findByNumber(surahNum)
+        val ayahNum = firstAyahOnPage?.number ?: 1
+        loadTafsirForAyah(surahInfo.number, surahInfo.nameArabic, ayahNum, firstAyahOnPage?.text.orEmpty())
+    }
+
+    fun stepTafsirAyah(delta: Int) {
+        val sheet = _uiState.value.tafsirSheet ?: return
+        val info = SurahCatalog.findByNumber(sheet.surahNumber)
+        val target = (sheet.ayahNumber + delta).coerceIn(1, info.verseCount)
+        if (target == sheet.ayahNumber) return
+        val ayahText = _uiState.value.ayahs
+            .firstOrNull { it.surahNumber == info.number && it.number == target }?.text.orEmpty()
+        loadTafsirForAyah(info.number, info.nameArabic, target, ayahText)
+    }
+
+    private fun executeVoiceCommand(command: VoiceCommand) {
+        when (command) {
+            is VoiceCommand.OpenSurah -> {
+                stopListening()
+                selectSurah(command.surahNumber)
+                _uiState.update { it.copy(statusMessage = "تم فتح سورة ${command.surahNameArabic}", isErrorStatus = false) }
+            }
+            is VoiceCommand.GoToPage -> {
+                stopListening()
+                jumpToMushafPageAndOpen(command.pageNumber)
+            }
+            is VoiceCommand.GoToAyah -> {
+                val idx = _uiState.value.ayahs.indexOfFirst { it.number == command.ayahNumber }
+                if (idx >= 0) selectAyah(idx)
+            }
+            VoiceCommand.StopPlayback -> {
+                audioPlayer.stop()
+                stopListening()
+            }
+            VoiceCommand.RepeatAyah -> replayCurrentAyah()
+            VoiceCommand.NextAyah -> nextAyah()
+            VoiceCommand.PreviousAyah -> {
+                val prev = (_uiState.value.activeAyahIndex - 1).coerceAtLeast(0)
+                if (_uiState.value.ayahs.isNotEmpty()) selectAyah(prev)
+            }
+            VoiceCommand.SaveBookmark -> {
+                val page = _uiState.value.currentMushafPage
+                toggleBookmarkPage(page)
+                addNoteBookmark(
+                    folderId = StudyLibraryData.DEFAULT_BOOKMARKS_FOLDER_ID,
+                    page = page,
+                    surahNumber = _uiState.value.currentSurah.number,
+                    surahName = _uiState.value.currentSurah.nameArabic,
+                    note = "علامة محفوظة بأمر صوتي"
+                )
+            }
+            VoiceCommand.OpenTafsir -> openTafsirForMushafPage()
+            VoiceCommand.OpenNotes -> selectTab(AppTab.LIBRARY)
+            VoiceCommand.OpenTrainer -> openRecitationTrainer()
+            VoiceCommand.StartAudio -> playCurrentAyahAudio(repeatCount = 1)
         }
     }
 
@@ -653,23 +952,36 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
     // Quiz methods
     fun setQuizType(type: QuizType) {
-        _uiState.update { it.copy(quiz = it.quiz.copy(type = type)) }
+        _uiState.update { it.copy(quiz = it.quiz.copy(type = type, emptyScopeNotice = false)) }
     }
 
     fun setQuizScope(scope: QuizScope) {
-        _uiState.update { it.copy(quiz = it.quiz.copy(scope = scope)) }
+        _uiState.update { it.copy(quiz = it.quiz.copy(scope = scope, emptyScopeNotice = false)) }
     }
 
     fun startQuiz() {
-        val currentQuiz = _uiState.value.quiz
+        val state = _uiState.value
+        val currentQuiz = state.quiz
+        val progress = state.progress
         _uiState.update {
-            it.copy(quiz = currentQuiz.copy(isLoading = true, isActive = true, isFinished = false))
+            it.copy(
+                quiz = currentQuiz.copy(
+                    isLoading = true,
+                    isActive = true,
+                    isFinished = false,
+                    emptyScopeNotice = false
+                )
+            )
         }
         viewModelScope.launch {
             val questions = repository.generateQuizQuestions(
                 type = currentQuiz.type,
                 scope = currentQuiz.scope,
-                currentSurahNumber = _uiState.value.currentSurah.number,
+                currentSurahNumber = state.currentSurah.number,
+                completedSurahs = progress.completedSurahs,
+                memorizedSurahs = progress.memorizedSurahs,
+                memorizedJuz = progress.memorizedJuz,
+                memorizedAyahKeys = progress.memorizedAyahKeys,
                 count = 5
             )
             _uiState.update {
@@ -681,7 +993,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                         currentIndex = 0,
                         selectedOptionIndex = null,
                         correctCount = 0,
-                        isFinished = false
+                        isFinished = false,
+                        emptyScopeNotice = questions.isEmpty()
                     )
                 )
             }
@@ -765,6 +1078,10 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleMemorizedJuz(juz: Int) {
         viewModelScope.launch { preferences.toggleMemorizedJuz(juz) }
+    }
+
+    fun toggleMemorizedSurah(surahNumber: Int) {
+        viewModelScope.launch { preferences.toggleMemorizedSurah(surahNumber) }
     }
 
     fun incrementKhatmahCount() {
@@ -921,14 +1238,32 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         val reciter = RecitersCatalog.findById(state.progress.selectedReciterId)
         val surahInfo = SurahCatalog.findByNumber(ayah.surahNumber)
         if (state.isListening) stopListening()
-        audioPlayer.playAyah(reciter, surahInfo.number, surahInfo.nameArabic, ayah.number, repeatCount)
+        audioPlayer.playAyah(
+            reciter = reciter,
+            surahNumber = surahInfo.number,
+            surahName = surahInfo.nameArabic,
+            ayahNumber = ayah.number,
+            repeatCount = repeatCount,
+            speed = state.progress.audioPlaybackSpeed,
+            pauseSecondsForRecite = state.progress.pauseForReciteSeconds,
+            localFileResolver = offlinePackManager::resolveLocalAyahFile
+        )
     }
 
     fun playAyahAudio(surahNumber: Int, surahName: String, ayahNumber: Int, repeatCount: Int = 1) {
         val state = _uiState.value
         val reciter = RecitersCatalog.findById(state.progress.selectedReciterId)
         if (state.isListening) stopListening()
-        audioPlayer.playAyah(reciter, surahNumber, surahName, ayahNumber, repeatCount)
+        audioPlayer.playAyah(
+            reciter = reciter,
+            surahNumber = surahNumber,
+            surahName = surahName,
+            ayahNumber = ayahNumber,
+            repeatCount = repeatCount,
+            speed = state.progress.audioPlaybackSpeed,
+            pauseSecondsForRecite = 0,
+            localFileResolver = offlinePackManager::resolveLocalAyahFile
+        )
     }
 
     fun playSurahAudio(surahNumber: Int, surahName: String) {
@@ -1026,24 +1361,74 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun handleSpeechEvent(event: SpeechEvent) {
+        val nowMs = System.currentTimeMillis()
         when (event) {
-            SpeechEvent.Ready -> {
+            is SpeechEvent.Ready -> {
                 snapshotAnchorFromCurrentState()
+                voicePipeline.setOfflineMode(event.isOffline)
+                voicePipeline.onListeningStarted()
                 _uiState.update {
                     it.copy(isListening = true, statusMessage = null, isErrorStatus = false)
                 }
             }
 
+            SpeechEvent.BeginningOfSpeech -> Unit
+
+            SpeechEvent.EndOfSpeech -> Unit
+
             is SpeechEvent.RmsChanged -> {
+                voicePipeline.onRmsChanged(event.normalizedLevel, nowMs)
                 _uiState.update { it.copy(audioLevel = event.normalizedLevel) }
             }
 
             is SpeechEvent.PartialAlternatives -> {
-                processCandidates(event.candidates, isFinal = false)
+                val isCmdOnly = _uiState.value.progress.viewMode == RecitationViewMode.REAL_MUSHAF
+                val decision = voicePipeline.processUtterance(
+                    RawSpeechUtterance(
+                        alternatives = event.candidates,
+                        isInterim = true,
+                        timestampMs = nowMs,
+                        isOffline = event.isOffline
+                    ),
+                    isCommandModeOnly = isCmdOnly
+                )
+                if (decision is VoiceDecision.RouteToRecitation) {
+                    processCandidates(decision.alternatives, isFinal = false)
+                }
             }
 
             is SpeechEvent.FinalAlternatives -> {
-                processCandidates(event.candidates, isFinal = true)
+                val isCmdOnly = _uiState.value.progress.viewMode == RecitationViewMode.REAL_MUSHAF
+                val decision = voicePipeline.processUtterance(
+                    RawSpeechUtterance(
+                        alternatives = event.candidates,
+                        confidenceScores = event.confidenceScores,
+                        isInterim = false,
+                        timestampMs = nowMs,
+                        isOffline = event.isOffline
+                    ),
+                    isCommandModeOnly = isCmdOnly
+                )
+                when (decision) {
+                    is VoiceDecision.Execute -> executeVoiceCommand(decision.candidate.command)
+                    is VoiceDecision.RouteToRecitation -> processCandidates(decision.alternatives, isFinal = true)
+                    is VoiceDecision.Suggest -> {
+                        _uiState.update { it.copy(liveTranscript = decision.heardText) }
+                    }
+                    is VoiceDecision.RetryLowConfidence -> {
+                        _uiState.update {
+                            it.copy(
+                                liveTranscript = decision.heardText,
+                                statusMessage = decision.reasonArabic,
+                                isErrorStatus = false
+                            )
+                        }
+                    }
+                    is VoiceDecision.Ignore -> Unit
+                }
+                if (_uiState.value.progress.voiceCaptureMode == VoiceCaptureMode.PUSH_TO_TALK.name) {
+                    _uiState.update { it.copy(isListening = false, audioLevel = 0f) }
+                }
             }
 
             is SpeechEvent.Error -> {
@@ -1057,6 +1442,9 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                     SpeechRecognizer.ERROR_NO_MATCH -> app.getString(R.string.speech_no_match)
                     else -> app.getString(R.string.speech_unavailable)
                 }
+                val isSoft = event.errorCode == SpeechRecognizer.ERROR_NO_MATCH ||
+                    event.errorCode == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                voicePipeline.onError(message, isNetworkError = event.isNetworkError, isSoftRetry = isSoft && !event.isFatal)
                 _uiState.update {
                     it.copy(
                         isListening = !event.isFatal,
@@ -1079,10 +1467,12 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             wordIndex = utteranceAnchorCursor.wordIndex.coerceAtLeast(0)
         )
 
+        val strictness = state.progress.speechSensitivityLevel
         val bestTranscript = RecitationMatcher.pickBestTranscript(
             ayahs = baseAyahs,
             anchorCursor = safeAnchor,
-            candidates = candidates
+            candidates = candidates,
+            strictnessLevel = strictness
         )
         val tokens = ArabicNormalizer.tokenizeTranscript(bestTranscript)
         if (tokens.isEmpty()) return
@@ -1099,7 +1489,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             ayahs = baseAyahs,
             anchorCursor = safeAnchor,
             spokenTokens = tokens,
-            recordMistakes = isFinal
+            recordMistakes = isFinal,
+            strictnessLevel = strictness
         )
 
         val hasProgress = result.matchedWordCount > 0 || result.missedWordCount > 0
@@ -1170,15 +1561,15 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         // Record newly completed ayahs once per session to prevent duplicate XP during partial revisions
-        val newlyCompleted = result.completedAyahIndices.mapNotNull { idx ->
+        val newlyCompletedAyahs = result.completedAyahIndices.mapNotNull { idx ->
             val ayah = result.ayahs.getOrNull(idx) ?: return@mapNotNull null
             val key = "${ayah.surahNumber}_${ayah.number}"
-            if (sessionCompletedAyahKeys.add(key)) key else null
+            if (sessionCompletedAyahKeys.add(key)) (ayah.surahNumber to ayah.number) else null
         }
-        if (newlyCompleted.isNotEmpty()) {
+        if (newlyCompletedAyahs.isNotEmpty()) {
             viewModelScope.launch {
-                repeat(newlyCompleted.size) {
-                    preferences.recordAyahCompleted()
+                newlyCompletedAyahs.forEach { (surahNum, ayahNum) ->
+                    preferences.recordAyahCompleted(surahNumber = surahNum, ayahNumber = ayahNum)
                 }
             }
         }
@@ -1276,7 +1667,9 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         if (completedNow) {
-            viewModelScope.launch { preferences.recordAyahCompleted() }
+            viewModelScope.launch {
+                preferences.recordAyahCompleted(surahNumber = ayah.surahNumber, ayahNumber = ayah.number)
+            }
         }
 
         val finalAyahs = mutableAyahs.map { it.copy(words = it.words.toList()) }

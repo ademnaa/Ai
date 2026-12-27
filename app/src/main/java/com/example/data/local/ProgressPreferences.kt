@@ -48,6 +48,8 @@ data class UserProgressData(
     val bookmarkedPages: Set<Int> = emptySet(),
     val readPages: Set<Int> = emptySet(),
     val memorizedJuz: Set<Int> = emptySet(),
+    val memorizedSurahs: Set<Int> = emptySet(),
+    val memorizedAyahKeys: Set<String> = emptySet(),
     val khatmahCount: Int = 0,
     val tasbihTotal: Int = 0,
     val tasbihCycleCount: Int = 0,
@@ -72,7 +74,14 @@ data class UserProgressData(
     val wirdReminderMinute: Int = 30,
     // Audio review & enhanced speech recognition
     val selectedReciterId: String = "husary",
-    val speechSensitivityLevel: Int = 1 // 0 = balanced, 1 = tolerant (recommended), 2 = strict
+    val speechSensitivityLevel: Int = 1, // 0 = balanced, 1 = tolerant (recommended), 2 = strict
+    // Voice accuracy pipeline & study trainer (additive schema v3)
+    val schemaVersion: Int = 3,
+    val activeDateKeys: Set<String> = emptySet(),
+    val voiceCaptureMode: String = "AUTO_CONTINUOUS",
+    val voiceNoiseFilterEnabled: Boolean = true,
+    val audioPlaybackSpeed: Float = 1.0f,
+    val pauseForReciteSeconds: Int = 0
 )
 
 class ProgressPreferences(private val context: Context) {
@@ -100,6 +109,8 @@ class ProgressPreferences(private val context: Context) {
         val BOOKMARKED_PAGES = stringSetPreferencesKey("bookmarked_pages")
         val READ_PAGES = stringSetPreferencesKey("read_pages")
         val MEMORIZED_JUZ = stringSetPreferencesKey("memorized_juz")
+        val MEMORIZED_SURAHS = stringSetPreferencesKey("memorized_surahs")
+        val MEMORIZED_AYAH_KEYS = stringSetPreferencesKey("memorized_ayah_keys")
         val KHATMAH_COUNT = intPreferencesKey("khatmah_count")
         val TASBIH_TOTAL = intPreferencesKey("tasbih_total")
         val TASBIH_CYCLE = intPreferencesKey("tasbih_cycle")
@@ -123,6 +134,13 @@ class ProgressPreferences(private val context: Context) {
         val WIRD_REMINDER_MIN = intPreferencesKey("wird_reminder_min")
         val SELECTED_RECITER_ID = stringPreferencesKey("selected_reciter_id")
         val SPEECH_SENSITIVITY = intPreferencesKey("speech_sensitivity")
+        // Additive schema v3 keys (safe for existing users)
+        val SCHEMA_VERSION = intPreferencesKey("schema_version")
+        val ACTIVE_DATE_KEYS = stringSetPreferencesKey("active_date_keys")
+        val VOICE_CAPTURE_MODE = stringPreferencesKey("voice_capture_mode")
+        val VOICE_NOISE_FILTER = booleanPreferencesKey("voice_noise_filter")
+        val AUDIO_SPEED = floatPreferencesKey("audio_speed")
+        val PAUSE_FOR_RECITE_SEC = intPreferencesKey("pause_for_recite_sec")
     }
 
     val progressFlow: Flow<UserProgressData> = context.recitationDataStore.data.map { prefs ->
@@ -169,6 +187,8 @@ class ProgressPreferences(private val context: Context) {
             bookmarkedPages = prefs[Keys.BOOKMARKED_PAGES].toIntSet(),
             readPages = prefs[Keys.READ_PAGES].toIntSet(),
             memorizedJuz = prefs[Keys.MEMORIZED_JUZ].toIntSet(),
+            memorizedSurahs = prefs[Keys.MEMORIZED_SURAHS].toIntSet(),
+            memorizedAyahKeys = prefs[Keys.MEMORIZED_AYAH_KEYS].orEmpty(),
             khatmahCount = prefs[Keys.KHATMAH_COUNT] ?: 0,
             tasbihTotal = prefs[Keys.TASBIH_TOTAL] ?: 0,
             tasbihCycleCount = prefs[Keys.TASBIH_CYCLE] ?: 0,
@@ -190,11 +210,24 @@ class ProgressPreferences(private val context: Context) {
             wirdReminderHour = prefs[Keys.WIRD_REMINDER_HOUR] ?: 20,
             wirdReminderMinute = prefs[Keys.WIRD_REMINDER_MIN] ?: 30,
             selectedReciterId = prefs[Keys.SELECTED_RECITER_ID] ?: "husary",
-            speechSensitivityLevel = prefs[Keys.SPEECH_SENSITIVITY] ?: 1
+            speechSensitivityLevel = prefs[Keys.SPEECH_SENSITIVITY] ?: 1,
+            schemaVersion = prefs[Keys.SCHEMA_VERSION] ?: 3,
+            activeDateKeys = prefs[Keys.ACTIVE_DATE_KEYS].orEmpty().ifEmpty {
+                // Non-destructive fallback: show last active date if already recorded before v3
+                prefs[Keys.LAST_DATE]?.let { setOf(it) }.orEmpty()
+            },
+            voiceCaptureMode = prefs[Keys.VOICE_CAPTURE_MODE] ?: "AUTO_CONTINUOUS",
+            voiceNoiseFilterEnabled = prefs[Keys.VOICE_NOISE_FILTER] ?: true,
+            audioPlaybackSpeed = (prefs[Keys.AUDIO_SPEED] ?: 1.0f).coerceIn(0.75f, 1.5f),
+            pauseForReciteSeconds = (prefs[Keys.PAUSE_FOR_RECITE_SEC] ?: 0).coerceIn(0, 20)
         )
     }
 
-    suspend fun recordAyahCompleted(xpBonus: Int = 5) {
+    suspend fun recordAyahCompleted(
+        surahNumber: Int? = null,
+        ayahNumber: Int? = null,
+        xpBonus: Int = 5
+    ) {
         val today = currentDateKey()
         val yesterday = yesterdayDateKey()
         context.recitationDataStore.edit { prefs ->
@@ -207,11 +240,20 @@ class ProgressPreferences(private val context: Context) {
                 else -> 1
             }
             prefs[Keys.LAST_DATE] = today
+            prefs[Keys.SCHEMA_VERSION] = 3
+            val activeDates = prefs[Keys.ACTIVE_DATE_KEYS].orEmpty().toMutableSet()
+            activeDates.add(today)
+            prefs[Keys.ACTIVE_DATE_KEYS] = activeDates.sorted().takeLast(120).toSet()
             prefs[Keys.DAILY_AYAHS_READ] = newDaily
             prefs[Keys.TOTAL_AYAHS_READ] = (prefs[Keys.TOTAL_AYAHS_READ] ?: 0) + 1
             prefs[Keys.STREAK_DAYS] = newStreak
             prefs[Keys.BEST_STREAK] = maxOf(newStreak, prefs[Keys.BEST_STREAK] ?: 0)
             prefs[Keys.XP] = (prefs[Keys.XP] ?: 0) + xpBonus
+            if (surahNumber != null && ayahNumber != null) {
+                val memorized = prefs[Keys.MEMORIZED_AYAH_KEYS].orEmpty().toMutableSet()
+                memorized.add("$surahNumber:$ayahNumber")
+                prefs[Keys.MEMORIZED_AYAH_KEYS] = memorized
+            }
         }
     }
 
@@ -271,6 +313,9 @@ class ProgressPreferences(private val context: Context) {
             val set = prefs[Keys.READ_PAGES].orEmpty().toMutableSet()
             if (set.add(safe)) {
                 prefs[Keys.XP] = (prefs[Keys.XP] ?: 0) + 3
+                val activeDates = prefs[Keys.ACTIVE_DATE_KEYS].orEmpty().toMutableSet()
+                activeDates.add(currentDateKey())
+                prefs[Keys.ACTIVE_DATE_KEYS] = activeDates.sorted().takeLast(120).toSet()
                 if (set.size >= 604) {
                     prefs[Keys.KHATMAH_COUNT] = (prefs[Keys.KHATMAH_COUNT] ?: 0) + 1
                     set.clear()
@@ -292,6 +337,17 @@ class ProgressPreferences(private val context: Context) {
                 set.remove(safe)
             }
             prefs[Keys.MEMORIZED_JUZ] = set
+        }
+    }
+
+    suspend fun toggleMemorizedSurah(surahNumber: Int) {
+        val safe = surahNumber.coerceIn(1, 114).toString()
+        context.recitationDataStore.edit { prefs ->
+            val set = prefs[Keys.MEMORIZED_SURAHS].orEmpty().toMutableSet()
+            if (!set.add(safe)) {
+                set.remove(safe)
+            }
+            prefs[Keys.MEMORIZED_SURAHS] = set
         }
     }
 
@@ -403,6 +459,22 @@ class ProgressPreferences(private val context: Context) {
         context.recitationDataStore.edit { it[Keys.SPEECH_SENSITIVITY] = level.coerceIn(0, 2) }
     }
 
+    suspend fun setVoiceCaptureMode(mode: String) {
+        context.recitationDataStore.edit { it[Keys.VOICE_CAPTURE_MODE] = mode }
+    }
+
+    suspend fun setVoiceNoiseFilterEnabled(enabled: Boolean) {
+        context.recitationDataStore.edit { it[Keys.VOICE_NOISE_FILTER] = enabled }
+    }
+
+    suspend fun setAudioPlaybackSpeed(speed: Float) {
+        context.recitationDataStore.edit { it[Keys.AUDIO_SPEED] = speed.coerceIn(0.75f, 1.5f) }
+    }
+
+    suspend fun setPauseForReciteSeconds(seconds: Int) {
+        context.recitationDataStore.edit { it[Keys.PAUSE_FOR_RECITE_SEC] = seconds.coerceIn(0, 20) }
+    }
+
     suspend fun setDailyGoal(goal: Int) {
         context.recitationDataStore.edit { prefs ->
             prefs[Keys.DAILY_GOAL] = goal.coerceIn(5, 200)
@@ -463,11 +535,18 @@ class ProgressPreferences(private val context: Context) {
             put("bookmarkedPages", JSONArray(data.bookmarkedPages.sorted()))
             put("readPages", JSONArray(data.readPages.sorted()))
             put("memorizedJuz", JSONArray(data.memorizedJuz.sorted()))
+            put("memorizedSurahs", JSONArray(data.memorizedSurahs.sorted()))
+            put("memorizedAyahKeys", JSONArray(data.memorizedAyahKeys.sorted()))
             put("selectedCityId", data.selectedCityId)
             put("prayerCalcMethodId", data.prayerCalcMethodId)
             put("themeColorId", data.themeColorId)
             put("customThemeHue", data.customThemeHue.toDouble())
             put("selectedReciterId", data.selectedReciterId)
+            put("activeDateKeys", JSONArray(data.activeDateKeys.sorted()))
+            put("voiceCaptureMode", data.voiceCaptureMode)
+            put("voiceNoiseFilterEnabled", data.voiceNoiseFilterEnabled)
+            put("audioPlaybackSpeed", data.audioPlaybackSpeed.toDouble())
+            put("pauseForReciteSeconds", data.pauseForReciteSeconds)
         }.toString(2)
     }
 
@@ -492,6 +571,8 @@ class ProgressPreferences(private val context: Context) {
             prefs[Keys.BOOKMARKED_PAGES] = root.optJSONArray("bookmarkedPages").toStringSet()
             prefs[Keys.READ_PAGES] = root.optJSONArray("readPages").toStringSet()
             prefs[Keys.MEMORIZED_JUZ] = root.optJSONArray("memorizedJuz").toStringSet()
+            prefs[Keys.MEMORIZED_SURAHS] = root.optJSONArray("memorizedSurahs").toStringSet()
+            prefs[Keys.MEMORIZED_AYAH_KEYS] = root.optJSONArray("memorizedAyahKeys").toStringSet()
             root.optString("selectedCityId").takeIf { it.isNotBlank() }?.let {
                 prefs[Keys.SELECTED_CITY_ID] = it
             }
@@ -506,6 +587,21 @@ class ProgressPreferences(private val context: Context) {
             }
             root.optString("selectedReciterId").takeIf { it.isNotBlank() }?.let {
                 prefs[Keys.SELECTED_RECITER_ID] = it
+            }
+            root.optJSONArray("activeDateKeys")?.toStringSet()?.takeIf { it.isNotEmpty() }?.let {
+                prefs[Keys.ACTIVE_DATE_KEYS] = it
+            }
+            root.optString("voiceCaptureMode").takeIf { it.isNotBlank() }?.let {
+                prefs[Keys.VOICE_CAPTURE_MODE] = it
+            }
+            if (root.has("voiceNoiseFilterEnabled")) {
+                prefs[Keys.VOICE_NOISE_FILTER] = root.optBoolean("voiceNoiseFilterEnabled", true)
+            }
+            if (root.has("audioPlaybackSpeed")) {
+                prefs[Keys.AUDIO_SPEED] = root.optDouble("audioPlaybackSpeed", 1.0).toFloat().coerceIn(0.75f, 1.5f)
+            }
+            if (root.has("pauseForReciteSeconds")) {
+                prefs[Keys.PAUSE_FOR_RECITE_SEC] = root.optInt("pauseForReciteSeconds", 0).coerceIn(0, 20)
             }
         }
     }

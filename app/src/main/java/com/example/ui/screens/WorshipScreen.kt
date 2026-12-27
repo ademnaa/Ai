@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,11 +34,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
@@ -43,7 +49,10 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -55,6 +64,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -68,7 +78,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -85,6 +99,9 @@ import com.example.data.model.PrayerTimeEntry
 import com.example.data.model.TasbihCatalog
 import com.example.data.model.WorshipLogic
 import com.example.data.network.OnlinePrayerResult
+import com.example.ui.components.IslamicStarRosetteIcon
+import com.example.ui.components.TasbihLatticeRing
+import com.example.ui.components.drawIslamicMandalaRosette
 import com.example.ui.components.toArabicDigits
 import com.example.ui.theme.AmiriFontFamily
 import kotlinx.coroutines.delay
@@ -200,62 +217,95 @@ fun WorshipScreen(
             .fillMaxSize()
             .testTag("worship_screen")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "العبادة والتنبيهات",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+        // Luxury Header with Gold Star Emblem + Pill-Segmented Tabs
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    WorshipSection.entries.forEach { section ->
-                        val selected = activeSection == section
-                        val bg by animateColorAsState(
-                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-                            label = "worship_seg_bg"
-                        )
-                        val fg by animateColorAsState(
-                            if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            label = "worship_seg_fg"
+                IslamicStarRosetteIcon(
+                    color = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(26.dp)
+                )
+                Text(
+                    text = "العبادة والتنبيهات",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = if (activeSection == WorshipSection.REMINDERS) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                WorshipSection.entries.forEach { section ->
+                    val selected = activeSection == section
+                    val fg by animateColorAsState(
+                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        label = "worship_seg_fg"
+                    )
+                    val bar by animateColorAsState(
+                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        label = "worship_seg_bar"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
+                                else Color.Transparent
+                            )
+                            .then(
+                                if (selected) {
+                                    Modifier.border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                        RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+                                    )
+                                } else Modifier
+                            )
+                            .clickable { activeSection = section }
+                            .testTag("worship_tab_${section.name.lowercase()}"),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = section.label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                            ),
+                            color = fg,
+                            maxLines = 1
                         )
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .clip(CircleShape)
-                                .background(bg)
-                                .clickable { activeSection = section }
-                                .testTag("worship_tab_${section.name.lowercase()}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = section.label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = fg,
-                                maxLines = 1
-                            )
-                        }
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
+                                .background(bar)
+                        )
                     }
                 }
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant)
+            )
         }
 
         when (activeSection) {
@@ -307,10 +357,12 @@ fun WorshipScreen(
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedButton(
                                 onClick = onRequestGps,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -322,6 +374,8 @@ fun WorshipScreen(
                             }
                             OutlinedButton(
                                 onClick = { showCityPicker = true },
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -418,160 +472,220 @@ private fun PrayerTimesTab(
 
     val obligatoryCount = entries.count { it.isObligatory }
     val doneObligatory = entries.count { it.isObligatory && it.id in completedToday }
+    val goldColor = MaterialTheme.colorScheme.secondary
+    val primaryColor = MaterialTheme.colorScheme.primary
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Next Prayer Hero Card
+        // Luxury Emerald Gradient Hero Next Prayer Poster with Geometric Watermark & Gold Frame
         item {
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
-                                )
-                            )
+                shape = RoundedCornerShape(18.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.2.dp, goldColor.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF1A664C), Color(0xFF0C3426))
+                        ),
+                        RoundedCornerShape(18.dp)
+                    )
+                    .drawBehind {
+                        drawIslamicMandalaRosette(
+                            center = Offset(size.width * 0.14f, size.height * 0.28f),
+                            outerRadius = size.minDimension * 0.62f,
+                            color = Color.White.copy(alpha = 0.06f),
+                            strokePx = 1.dp.toPx()
                         )
-                        .padding(20.dp)
+                    }
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = hijriDate,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = goldColor
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = goldColor
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isLiveOnline) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (isLiveOnline) "تحديث حي" else "فلكي محلي",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    nextPrayerInfo?.let { (entry, minsLeft) ->
+                        val hrs = minsLeft / 60
+                        val mins = minsLeft % 60
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.Bottom
                         ) {
-                            Text(
-                                text = hijriDate,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.92f)
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isLiveOnline) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = if (isLiveOnline) "دقيق (نت)" else "فلكي (محلي)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                }
+                            Column {
+                                Text(
+                                    text = "الصلاة القادمة • $locationName",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                                Text(
+                                    text = entry.nameArabic,
+                                    fontFamily = AmiriFontFamily,
+                                    fontSize = 38.sp,
+                                    lineHeight = 44.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
                             }
-                        }
-
-                        nextPrayerInfo?.let { (entry, minsLeft) ->
-                            val hrs = minsLeft / 60
-                            val mins = minsLeft % 60
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Bottom
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF072219).copy(alpha = 0.62f),
+                                border = BorderStroke(1.dp, goldColor.copy(alpha = 0.35f))
                             ) {
-                                Column {
-                                    Text(
-                                        text = "الصلاة القادمة • $locationName",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                                    )
-                                    Text(
-                                        text = entry.nameArabic,
-                                        fontFamily = AmiriFontFamily,
-                                        fontSize = 34.sp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.End
+                                ) {
                                     Text(
                                         text = entry.formatted12h.toArabicDigits(),
                                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onPrimary
+                                        color = Color.White
                                     )
                                     Text(
                                         text = if (hrs > 0) {
-                                            "متبقي ${hrs.toArabicDigits()} س و ${mins.toArabicDigits()} د"
+                                            "متبقي ${hrs.toArabicDigits()} س ${mins.toArabicDigits()} د"
                                         } else {
-                                            "متبقي ${mins.toArabicDigits()} دقيقة"
+                                            "بعد ${mins.toArabicDigits()} دقيقة"
                                         },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = goldColor
                                     )
                                 }
                             }
                         }
+                    }
 
+                    // 5-segment prayer completion progress bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        entries.filter { it.isObligatory }.forEach { p ->
+                            val pDone = p.id in completedToday
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(
+                                        if (pDone) goldColor else Color.White.copy(alpha = 0.25f)
+                                    )
+                            )
+                        }
                         Text(
-                            text = "صلوات اليوم المنجزة: ${doneObligatory.toArabicDigits()} / ${obligatoryCount.toArabicDigits()}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.86f)
+                            text = "${doneObligatory.toArabicDigits()}/${obligatoryCount.toArabicDigits()}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
                         )
                     }
                 }
             }
         }
 
-        // Action strip: Algeria 58 Wilaya picker, GPS, Method, Refresh Online
+        // 3 Pill Action Controls: Wilaya, GPS, Refresh
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
+                Surface(
                     onClick = onOpenCityPicker,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .weight(1.1f)
                         .height(48.dp)
                         .testTag("prayer_city_button")
                 ) {
-                    Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text("الولاية", maxLines = 1)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("الولاية", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
                 }
-                OutlinedButton(
+                Surface(
                     onClick = onRequestGps,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("prayer_gps_button")
                 ) {
-                    Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text("GPS", maxLines = 1)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("GPS", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
                 }
-                OutlinedButton(
+                Surface(
                     onClick = onRefreshOnline,
                     enabled = !isRefreshing,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .weight(1.1f)
                         .height(48.dp)
                         .testTag("prayer_refresh_online_button")
                 ) {
-                    if (isRefreshing) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text("تحديث", maxLines = 1)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("تحديث", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -583,14 +697,14 @@ private fun PrayerTimesTab(
             ) {
                 Text(
                     text = method.titleArabic,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onOpenMethodPicker) {
-                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text("تغيير الحساب")
+                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp), tint = primaryColor)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("تغيير الحساب", color = primaryColor)
                 }
             }
             val infoMsg = syncMessage ?: gpsNote
@@ -598,7 +712,7 @@ private fun PrayerTimesTab(
                 Text(
                     text = infoMsg,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
+                    color = primaryColor
                 )
             }
         }
@@ -608,15 +722,14 @@ private fun PrayerTimesTab(
             val isDone = entry.id in completedToday
             Surface(
                 onClick = { if (entry.isObligatory) onTogglePrayerDone(entry.id) },
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = when {
-                    isNext -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                    isDone -> MaterialTheme.colorScheme.surfaceContainer
-                    else -> MaterialTheme.colorScheme.surfaceContainerLow
+                    isNext -> primaryColor.copy(alpha = 0.14f)
+                    else -> MaterialTheme.colorScheme.surfaceContainerLowest
                 },
                 border = BorderStroke(
-                    if (isNext) 1.5.dp else 1.dp,
-                    if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    if (isNext) 1.6.dp else 1.dp,
+                    if (isNext) primaryColor else MaterialTheme.colorScheme.outlineVariant
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -625,7 +738,7 @@ private fun PrayerTimesTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -633,19 +746,45 @@ private fun PrayerTimesTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        if (entry.isObligatory) {
+                        val iconVec = when (entry.id) {
+                            "sunrise" -> Icons.Rounded.WbTwilight
+                            "dhuhr" -> Icons.Rounded.WbSunny
+                            "maghrib" -> Icons.Rounded.WbTwilight
+                            "isha" -> Icons.Rounded.Bedtime
+                            else -> if (isDone) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    when {
+                                        isDone -> primaryColor
+                                        isNext -> primaryColor.copy(alpha = 0.2f)
+                                        !entry.isObligatory || entry.id == "maghrib" -> goldColor.copy(alpha = 0.16f)
+                                        else -> MaterialTheme.colorScheme.surfaceContainer
+                                    }
+                                )
+                                .border(
+                                    1.dp,
+                                    when {
+                                        isNext -> primaryColor.copy(alpha = 0.55f)
+                                        else -> MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                    RoundedCornerShape(10.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
-                                imageVector = if (isDone) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle,
-                                contentDescription = if (isDone) "تمت الصلاة" else "تحديد كمؤداة",
-                                tint = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.AccessTime,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(24.dp)
+                                imageVector = iconVec,
+                                contentDescription = if (isDone) "تمت الصلاة" else null,
+                                tint = when {
+                                    isDone -> MaterialTheme.colorScheme.onPrimary
+                                    isNext -> primaryColor
+                                    !entry.isObligatory || entry.id == "maghrib" -> goldColor
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         Column {
@@ -656,19 +795,29 @@ private fun PrayerTimesTab(
                             )
                             if (entry.isObligatory) {
                                 Text(
-                                    text = if (isDone) "تقبّل الله طاعتك" else "اضغط لتسجيل الأداء",
+                                    text = if (isDone) "مؤدّاة ✓" else if (isNext) "الصلاة القادمة" else "اضغط للتسجيل",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isDone || isNext) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
 
-                    Text(
-                        text = entry.formatted12h.toArabicDigits(),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isNext) primaryColor.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isNext) primaryColor.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
+                        )
+                    ) {
+                        Text(
+                            text = entry.formatted12h.toArabicDigits(),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isNext) primaryColor else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }
@@ -717,17 +866,20 @@ private fun RemindersTab(
             item {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.50f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
                             text = "اسمح بالإشعارات لتصلك التنبيهات في وقتها",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.secondary,
+                            textAlign = TextAlign.Center
                         )
                         Button(
                             onClick = {
@@ -735,6 +887,11 @@ private fun RemindersTab(
                                     notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                             },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -742,7 +899,7 @@ private fun RemindersTab(
                         ) {
                             Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text("تفعيل إذن الإشعارات")
+                            Text("تفعيل الآن الإشعارات", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                         }
                     }
                 }
@@ -751,6 +908,7 @@ private fun RemindersTab(
 
         item {
             ReminderCard(
+                icon = Icons.Rounded.Mosque,
                 title = "إنذارات مواقيت الصلاة الخمس",
                 subtitle = "إشعار عند دخول كل صلاة حسب توقيت $cityName",
                 checked = progress.prayerNotificationsEnabled,
@@ -760,6 +918,7 @@ private fun RemindersTab(
 
         item {
             ReminderCard(
+                icon = Icons.Rounded.WbSunny,
                 title = "تذكير أذكار الصباح",
                 subtitle = "تنبيه يومي لتلاوة أذكار الصباح وتحصين يومك",
                 checked = progress.morningAzkarEnabled,
@@ -778,6 +937,7 @@ private fun RemindersTab(
 
         item {
             ReminderCard(
+                icon = Icons.Rounded.Bedtime,
                 title = "تذكير أذكار المساء",
                 subtitle = "تنبيه يومي لتلاوة أذكار المساء قبل الليل",
                 checked = progress.eveningAzkarEnabled,
@@ -796,6 +956,7 @@ private fun RemindersTab(
 
         item {
             ReminderCard(
+                icon = Icons.Rounded.MenuBook,
                 title = "إنذار ذكي للورد والحفظ اليومي",
                 subtitle = "يرسل تنبيهاً فقط إذا لم تُكمل هدفك اليومي (${progress.dailyGoal.toArabicDigits()} آية)",
                 checked = progress.wirdReminderEnabled,
@@ -822,6 +983,7 @@ private fun RemindersTab(
                         notifNote = "تم إرسال إشعار تجريبي الآن ✓"
                     }
                 },
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -845,6 +1007,7 @@ private fun RemindersTab(
 
 @Composable
 private fun ReminderCard(
+    icon: ImageVector,
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -853,49 +1016,103 @@ private fun ReminderCard(
     onCheckedChange: (Boolean) -> Unit,
     onHourDelta: ((Int) -> Unit)? = null
 ) {
+    val goldColor = MaterialTheme.colorScheme.secondary
+    val primaryColor = MaterialTheme.colorScheme.primary
+
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(
             1.dp,
-            if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
+            if (checked) primaryColor.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = goldColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                Switch(checked = checked, onCheckedChange = onCheckedChange)
+                Switch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = primaryColor
+                    )
+                )
             }
 
             if (checked && hour != null && minute != null && onHourDelta != null) {
-                val formatted = "%02d:%02d".format(hour, minute).toArabicDigits()
+                val period = if (hour < 12) "ص" else "م"
+                val displayHour = when {
+                    hour == 0 -> 12
+                    hour > 12 -> hour - 12
+                    else -> hour
+                }
+                val formatted = "%02d:%02d $period".format(displayHour, minute).toArabicDigits()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "وقت التنبيه: $formatted",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { onHourDelta(-1) }) {
-                            Icon(Icons.Rounded.Remove, contentDescription = "إنقاص ساعة")
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = primaryColor.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "وقت التنبيه: $formatted",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = primaryColor,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            onClick = { onHourDelta(-1) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "إنقاص ساعة", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                            }
                         }
-                        IconButton(onClick = { onHourDelta(1) }) {
-                            Icon(Icons.Rounded.Add, contentDescription = "زيادة ساعة")
+                        Surface(
+                            onClick = { onHourDelta(1) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Add, contentDescription = "زيادة ساعة", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                            }
                         }
                     }
                 }
@@ -917,24 +1134,51 @@ private fun TasbihTab(
         TasbihCatalog.findById(progress.tasbihDhikrId)
     }
     val targets = remember { listOf(33, 99, 100, 0) }
+    val primary = MaterialTheme.colorScheme.primary
+    val gold = MaterialTheme.colorScheme.secondary
+
+    val sweepFraction = if (progress.tasbihTarget > 0) {
+        (progress.tasbihCycleCount.toFloat() / progress.tasbihTarget.toFloat()).coerceIn(0f, 1f)
+    } else {
+        ((progress.tasbihCycleCount % 100) / 100f)
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        androidx.compose.foundation.lazy.LazyRow(
+        LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(TasbihCatalog.presets, key = { it.id }) { preset ->
-                FilterChip(
-                    selected = preset.id == activePreset.id,
+                val selected = preset.id == activePreset.id
+                Surface(
                     onClick = { onSelectPreset(preset.id) },
-                    label = { Text(preset.arabicText, fontFamily = AmiriFontFamily, fontSize = 15.sp) }
-                )
+                    shape = CircleShape,
+                    color = if (selected) primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(
+                        if (selected) 1.5.dp else 1.dp,
+                        if (selected) primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = preset.arabicText,
+                            fontFamily = AmiriFontFamily,
+                            fontSize = 16.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 
@@ -944,30 +1188,51 @@ private fun TasbihTab(
         ) {
             Text("الهدف:", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             targets.forEach { t ->
-                FilterChip(
-                    selected = progress.tasbihTarget == t,
+                val selected = progress.tasbihTarget == t
+                Surface(
                     onClick = { onSelectTarget(t) },
-                    label = { Text(if (t == 0) "مفتوح" else t.toArabicDigits()) }
-                )
+                    shape = CircleShape,
+                    color = if (selected) gold.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(
+                        if (selected) 1.4.dp else 1.dp,
+                        if (selected) gold else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (t == 0) "مفتوح" else t.toArabicDigits(),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (selected) gold else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 
+        // Dhikr Display Box
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = activePreset.arabicText,
                     fontFamily = AmiriFontFamily,
-                    fontSize = 28.sp,
-                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primary,
                     textAlign = TextAlign.Center
                 )
                 Text(
@@ -981,56 +1246,66 @@ private fun TasbihTab(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        Surface(
-            onClick = {
-                val reachedTarget = progress.tasbihTarget > 0 &&
-                    progress.tasbihCycleCount + 1 == progress.tasbihTarget
-                haptic.performHapticFeedback(
-                    if (reachedTarget) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
-                )
-                onIncrement()
-            },
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
-            shadowElevation = 8.dp,
-            border = BorderStroke(4.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)),
-            modifier = Modifier
-                .size(210.dp)
-                .testTag("tasbih_tap_button")
+        // Ornamental Geometric Lattice Ring + Mint Circular Tap Button
+        Box(
+            modifier = Modifier.size(256.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = progress.tasbihCycleCount.toArabicDigits(),
-                    fontSize = 54.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
-                if (progress.tasbihTarget > 0) {
-                    Text(
-                        text = "من ${progress.tasbihTarget.toArabicDigits()}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+            TasbihLatticeRing(
+                sweepFraction = sweepFraction,
+                goldColor = gold,
+                emeraldColor = primary,
+                trackColor = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.fillMaxSize()
+            )
+            Surface(
+                onClick = {
+                    val reachedTarget = progress.tasbihTarget > 0 &&
+                        progress.tasbihCycleCount + 1 == progress.tasbihTarget
+                    haptic.performHapticFeedback(
+                        if (reachedTarget) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
                     )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    onIncrement()
+                },
+                shape = CircleShape,
+                color = Color.Transparent,
+                modifier = Modifier
+                    .size(172.dp)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(primary, primary.copy(alpha = 0.78f))
+                        ),
+                        CircleShape
+                    )
+                    .testTag("tasbih_tap_button")
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Text(
+                        text = if (progress.tasbihTarget > 0) {
+                            "${progress.tasbihCycleCount.toArabicDigits()} من ${progress.tasbihTarget.toArabicDigits()}"
+                        } else {
+                            progress.tasbihCycleCount.toArabicDigits()
+                        },
+                        fontSize = if (progress.tasbihTarget > 0) 26.sp else 44.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     Icon(
                         imageVector = Icons.Rounded.TouchApp,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f),
-                        modifier = Modifier.size(16.dp)
+                        tint = Color.White.copy(alpha = 0.90f),
+                        modifier = Modifier.size(26.dp)
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "اضغط للتسبيح",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimary
                     )
                 }
             }
@@ -1041,30 +1316,39 @@ private fun TasbihTab(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 14.dp),
+                .padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer
+                shape = CircleShape,
+                color = gold.copy(alpha = 0.12f),
+                border = BorderStroke(1.2.dp, gold.copy(alpha = 0.6f))
             ) {
                 Text(
                     text = "إجمالي التسبيحات: ${progress.tasbihTotal.toArabicDigits()}",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    color = gold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                 )
             }
-            TextButton(
+            Surface(
                 onClick = onResetCycle,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, primary.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .height(48.dp)
                     .testTag("tasbih_reset_button")
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.size(4.dp))
-                Text("تصفير الدورة")
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp), tint = primary)
+                    Text("تصفير الدورة", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = primary)
+                }
             }
         }
     }

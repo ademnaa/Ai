@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -101,6 +102,7 @@ fun RealMushafViewer(
     onSwitchToVoiceTracking: () -> Unit,
     onSwitchToCards: () -> Unit,
     onToggleTheme: () -> Unit,
+    onOpenTafsir: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val safeInitial = (currentPage.coerceIn(1, 604) - 1)
@@ -298,7 +300,7 @@ fun RealMushafViewer(
             }
         }
 
-        // Top floating translucent control bar (appears/hides on tap!)
+        // Crisp architectural edge-to-edge top bar (toggles on tap)
         AnimatedVisibility(
             visible = showControls,
             enter = fadeIn() + slideInVertically { -it },
@@ -306,206 +308,288 @@ fun RealMushafViewer(
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Surface(
-                shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
-                tonalElevation = 4.dp,
-                shadowElevation = 4.dp,
-                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    // Surah & Page selector pill
-                    Surface(
-                        onClick = onOpenSurahPicker,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
-                            .weight(1f, fill = false)
-                            .height(48.dp)
-                            .testTag("real_mushaf_surah_picker")
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Surface(
+                            onClick = onOpenSurahPicker,
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .height(48.dp)
+                                .testTag("real_mushaf_surah_picker")
                         ) {
-                            Text(
-                                text = currentSurah.nameArabic,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "• ج${activeJuz.toArabicDigits()}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = gold
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "اختيار السورة",
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "سورة ${currentSurah.nameArabic}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = gold.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = "ج${activeJuz.toArabicDigits()}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = gold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "اختيار السورة",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                    }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { onTogglePageRead(activePage) },
-                            modifier = Modifier.testTag("mark_page_read_button")
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = if (isRead) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle,
-                                contentDescription = if (isRead) "إلغاء تحديد كمقروءة" else "تحديد الصفحة كمقروءة",
-                                tint = if (isRead) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { onToggleBookmark(activePage) },
-                            modifier = Modifier.testTag("bookmark_page_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                                contentDescription = if (isBookmarked) "إزالة العلامة" else "حفظ علامة مرجعية",
-                                tint = if (isBookmarked) gold else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onToggleTheme,
-                            modifier = Modifier.testTag("real_mushaf_theme_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                                contentDescription = "تبديل الوضع الليلي",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(21.dp)
-                            )
+                            Surface(
+                                onClick = { onTogglePageRead(activePage) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isRead) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, if (isRead) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("mark_page_read_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isRead) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle,
+                                        contentDescription = if (isRead) "إلغاء تحديد كمقروءة" else "تحديد الصفحة كمقروءة",
+                                        tint = if (isRead) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { onToggleBookmark(activePage) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isBookmarked) gold else MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, if (isBookmarked) gold else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("bookmark_page_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                                        contentDescription = if (isBookmarked) "إزالة العلامة" else "حفظ علامة مرجعية",
+                                        tint = if (isBookmarked) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = onToggleTheme,
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("real_mushaf_theme_toggle")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                        contentDescription = "تبديل الوضع الليلي",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
                         }
                     }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant)
+                    )
                 }
             }
         }
 
-        // Bottom floating scrubber & mode switch bar
+        // Edge-to-edge solid bottom scrubber & mode switch dock
         AnimatedVisibility(
             visible = showControls,
             enter = fadeIn() + slideInVertically { it },
             exit = fadeOut() + slideOutVertically { it },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 10.dp, vertical = 8.dp)
+            modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                tonalElevation = 4.dp,
-                shadowElevation = 6.dp,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant)
+                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = "ص ${sliderPage.toInt().toArabicDigits()}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Slider(
-                            value = sliderPage,
-                            onValueChange = {
-                                isDraggingSlider = true
-                                sliderPage = it
-                            },
-                            onValueChangeFinished = {
-                                isDraggingSlider = false
-                                val targetPage = sliderPage.toInt().coerceIn(1, 604)
-                                scope.launch { pagerState.scrollToPage(targetPage - 1) }
-                                onPageChanged(targetPage)
-                            },
-                            valueRange = 1f..604f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "٦٠٤",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Switch directly to live Voice Tracking Recitation!
-                        Surface(
-                            onClick = onSwitchToVoiceTracking,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("switch_to_voice_tracking_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Mic,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
                                 Text(
-                                    text = "التسميع الصوتي",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onPrimary
+                                    text = "ص ${sliderPage.toInt().toArabicDigits()}",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
+                            Slider(
+                                value = sliderPage,
+                                onValueChange = {
+                                    isDraggingSlider = true
+                                    sliderPage = it
+                                },
+                                onValueChangeFinished = {
+                                    isDraggingSlider = false
+                                    val targetPage = sliderPage.toInt().coerceIn(1, 604)
+                                    scope.launch { pagerState.scrollToPage(targetPage - 1) }
+                                    onPageChanged(targetPage)
+                                },
+                                valueRange = 1f..604f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "٦٠٤",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { showBookmarksSheet = true },
-                                modifier = Modifier.testTag("open_bookmarks_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                onClick = onSwitchToVoiceTracking,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("switch_to_voice_tracking_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Bookmarks,
-                                    contentDescription = "العلامات المرجعية",
-                                    tint = gold,
-                                    modifier = Modifier.size(21.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mic,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "بدء التسميع الصوتي",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
                             }
-                            IconButton(
-                                onClick = onSwitchToCards,
-                                modifier = Modifier.testTag("switch_to_cards_button")
+
+                            Surface(
+                                onClick = onOpenTafsir,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("mushaf_open_tafsir_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ViewAgenda,
-                                    contentDescription = "عرض البطاقات",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(21.dp)
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                        contentDescription = "التفسير ومعاني الكلمات",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = { showBookmarksSheet = true },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("open_bookmarks_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bookmark,
+                                        contentDescription = "العلامات المرجعية",
+                                        tint = gold,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = onSwitchToCards,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("switch_to_cards_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ViewAgenda,
+                                        contentDescription = "عرض البطاقات",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
                             }
                         }
                     }

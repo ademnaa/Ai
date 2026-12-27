@@ -80,8 +80,8 @@ object ArabicNormalizer {
         "لكن" to listOf("لاكن"),
         "لكنه" to listOf("لاكنه"),
         "اله" to listOf("الاه"),
-        "الله" to listOf("لله", "الاه"),
-        "لله" to listOf("الله"),
+        "الله" to listOf("الله"),
+        "لله" to listOf("لله"),
         "يايها" to listOf("ياايها"),
         "ياايها" to listOf("يايها"),
         "هاانتم" to listOf("هانتم", "هاانتم"),
@@ -91,13 +91,12 @@ object ArabicNormalizer {
         "شاي" to listOf("شي", "شئ"),
         "تصل" to listOf("تصلي", "تصلا"),
         "تسق" to listOf("تسقي", "تسقا"),
-        "ان" to listOf("انا", "ان"),
+        "ان" to listOf("ان"),
         "عالمين" to listOf("علمين"),
         "العالمين" to listOf("العلمين"),
-        "ملك" to listOf("مالك"),
-        "مالك" to listOf("ملك"),
-        "الصراط" to listOf("السراط", "صراط", "سراط"),
-        "صراط" to listOf("سراط", "الصراط"),
+        "مالك" to listOf("مالك"),
+        "الصراط" to listOf("الصراط", "صراط"),
+        "صراط" to listOf("صراط", "الصراط"),
         "الم" to listOf("الفلامميم", "الم"),
         "المص" to listOf("الفلامميمصاد"),
         "الر" to listOf("الفلامرا"),
@@ -234,41 +233,79 @@ object ArabicNormalizer {
             .filter { it.isNotEmpty() }
 
     /**
-     * Checks if a spoken Arabic token matches a target Quranic word with smart phonetic
-     * tolerance calibrated for real Arabic SpeechRecognizer transcripts.
+     * Checks if a spoken Arabic token matches a target Quranic word.
+     *
+     * strictnessLevel:
+     * - 2 (strict): exact orthographic & Uthmani variants only; catches every letter/madd error.
+     * - 0 (balanced, recommended): exact for short/medium words; rejects confusable consonant swaps.
+     * - 1 (flexible pauses/madd): still catches distinct consonants & short-word errors, slightly
+     *   more tolerant only on longer (5+ letter) non-confusable words.
      */
-    fun wordsMatch(spokenNormalized: String, targetCandidates: List<String>): Boolean {
+    fun wordsMatch(
+        spokenNormalized: String,
+        targetCandidates: List<String>,
+        strictnessLevel: Int = 0
+    ): Boolean {
         if (spokenNormalized.isEmpty() || targetCandidates.isEmpty()) return false
-        val spokenFolded = foldPhoneticConfusables(spokenNormalized)
-        val spokenNoHamza = spokenFolded.replace("ء", "")
+        val spokenOrtho = foldOrthographicOnly(spokenNormalized)
+        val spokenNoHamza = spokenOrtho.replace("ء", "")
 
         for (candidate in targetCandidates) {
-            val candFolded = foldPhoneticConfusables(candidate)
-            val candNoHamza = candFolded.replace("ء", "")
-            if (spokenNormalized == candidate || spokenFolded == candFolded || spokenNoHamza == candNoHamza) {
+            val candOrtho = foldOrthographicOnly(candidate)
+            val candNoHamza = candOrtho.replace("ء", "")
+            if (spokenNormalized == candidate || spokenOrtho == candOrtho || spokenNoHamza == candNoHamza) {
                 return true
             }
 
-            // Skeleton match ignoring weak long vowels (ا/و/ي) for words >= 4 chars
-            if (spokenNoHamza.length >= 3 && candNoHamza.length >= 3) {
-                val spokenSkel = spokenNoHamza.replace(Regex("[اوي]"), "")
-                val candSkel = candNoHamza.replace(Regex("[اوي]"), "")
-                if (spokenSkel.length >= 2 && spokenSkel == candSkel) {
-                    return true
-                }
+            // Reject single-letter swaps on well-known Quranic confusable consonant pairs
+            // (e.g. ص/س, ض/د, ض/ظ, ط/ت, ق/ك, ذ/ز, ث/س, ح/ه, ع/ا, غ/خ)
+            if (hasConfusableSwap(spokenNoHamza, candNoHamza)) {
+                continue
             }
 
             val maxLen = maxOf(spokenNoHamza.length, candNoHamza.length)
+            val minLen = min(spokenNoHamza.length, candNoHamza.length)
             val dist = levenshtein(spokenNoHamza, candNoHamza)
-            val allowed = when {
-                maxLen <= 2 -> 0
-                maxLen <= 4 -> 1
-                maxLen <= 7 -> 2
-                else -> 2
+
+            // Reject vowel/madd changes that alter word length on short words (e.g. قال vs قل)
+            if (minLen <= 3 && dist > 0) {
+                continue
+            }
+
+            val allowed = when (strictnessLevel) {
+                2 -> when {
+                    maxLen <= 5 -> 0
+                    else -> 1
+                }
+                0 -> when {
+                    maxLen <= 4 -> 0
+                    else -> 1
+                }
+                else -> when {
+                    maxLen <= 4 -> 0
+                    maxLen <= 6 -> 1
+                    else -> 1
+                }
             }
             if (dist <= allowed) return true
         }
         return false
+    }
+
+    private fun hasConfusableSwap(a: String, b: String): Boolean {
+        if (a.length != b.length || a.isEmpty()) return false
+        var diffs = 0
+        var pairFound = false
+        for (i in a.indices) {
+            if (a[i] != b[i]) {
+                diffs++
+                if (CONFUSABLE_PAIRS.containsKey(setOf(a[i], b[i]))) {
+                    pairFound = true
+                }
+                if (diffs > 2) return false
+            }
+        }
+        return diffs in 1..2 && pairFound
     }
 
     /**
@@ -327,17 +364,17 @@ object ArabicNormalizer {
         )
     }
 
-    private fun foldPhoneticConfusables(value: String): String {
+    /**
+     * Strictly orthographic folding only — never merges distinct Arabic consonants
+     * like ث/س, ذ/ز, ظ/ض, غ/ع, ص/س, which are real Quranic pronunciation mistakes.
+     */
+    private fun foldOrthographicOnly(value: String): String {
         val sb = StringBuilder(value.length)
         for (ch in value) {
             sb.append(
                 when (ch) {
                     'ة' -> 'ه'
                     'ى' -> 'ي'
-                    'ث' -> 'س'
-                    'ذ' -> 'ز'
-                    'ظ' -> 'ض'
-                    'غ' -> 'ع'
                     'أ', 'إ', 'آ', 'ٱ' -> 'ا'
                     else -> ch
                 }

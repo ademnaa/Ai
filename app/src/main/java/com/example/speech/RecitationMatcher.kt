@@ -42,23 +42,42 @@ data class MatchUpdateResult(
 object RecitationMatcher {
 
     private const val LOOKAHEAD_WINDOW = 3
+    private const val FINAL_LOOKAHEAD_WINDOW = 4
+    private val FILLER_TOKENS = setOf("اه", "هم", "همم", "ام", "امم", "مم", "او", "يعني")
 
     fun pickBestTranscript(
         ayahs: List<Ayah>,
         anchorCursor: WordCursor,
-        candidates: List<String>
+        candidates: List<String>,
+        strictnessLevel: Int = 0
     ): String {
         if (candidates.isEmpty()) return ""
         if (candidates.size == 1 || ayahs.isEmpty()) return candidates.first()
 
-        var bestText = candidates.first()
+        // Respect Android's acoustic confidence order so low-confidence guesses
+        // cannot silently hide a reciter's genuine pronunciation or memory error.
+        val maxInspect = when (strictnessLevel) {
+            2 -> 2
+            0 -> 4
+            else -> 5
+        }
+        val pool = candidates.take(maxInspect)
+
+        var bestText = pool.first()
         var bestScore = Int.MIN_VALUE
 
-        for (candidate in candidates) {
+        for ((rankIdx, candidate) in pool.withIndex()) {
             val tokens = ArabicNormalizer.tokenizeTranscript(candidate)
             if (tokens.isEmpty()) continue
-            val res = alignFromAnchor(ayahs, anchorCursor, tokens, recordMistakes = false)
-            val score = (res.matchedWordCount * 12) - (res.missedWordCount * 4)
+            val res = alignFromAnchor(
+                ayahs = ayahs,
+                anchorCursor = anchorCursor,
+                spokenTokens = tokens,
+                recordMistakes = false,
+                strictnessLevel = strictnessLevel
+            )
+            val rankBonus = (pool.size - rankIdx) * 4
+            val score = (res.matchedWordCount * 10) - (res.missedWordCount * 6) + rankBonus
             if (score > bestScore) {
                 bestScore = score
                 bestText = candidate
@@ -71,19 +90,22 @@ object RecitationMatcher {
         ayahs: List<Ayah>,
         startCursor: WordCursor,
         spokenTokens: List<String>,
-        isFinalUtterance: Boolean
+        isFinalUtterance: Boolean,
+        strictnessLevel: Int = 0
     ): MatchUpdateResult = alignFromAnchor(
         ayahs = ayahs,
         anchorCursor = startCursor,
         spokenTokens = spokenTokens,
-        recordMistakes = isFinalUtterance
+        recordMistakes = isFinalUtterance,
+        strictnessLevel = strictnessLevel
     )
 
     fun alignFromAnchor(
         ayahs: List<Ayah>,
         anchorCursor: WordCursor,
         spokenTokens: List<String>,
-        recordMistakes: Boolean
+        recordMistakes: Boolean,
+        strictnessLevel: Int = 0
     ): MatchUpdateResult {
         if (ayahs.isEmpty() || spokenTokens.isEmpty()) {
             return MatchUpdateResult(ayahs, anchorCursor, emptyList(), 0, 0)
@@ -96,6 +118,7 @@ object RecitationMatcher {
         val completedAyahs = mutableListOf<Int>()
         val mistakes = mutableListOf<DetectedMistake>()
         val resolvedWords = mutableListOf<Pair<Int, String>>()
+        val pendingUnmatched = mutableListOf<String>()
 
         var ayahIdx = anchorCursor.ayahIndex.coerceIn(0, mutableAyahs.lastIndex)
         var wordIdx = anchorCursor.wordIndex.coerceAtLeast(0)
@@ -120,7 +143,8 @@ object RecitationMatcher {
             val targetWord = targetAyah.words[wordIdx]
 
             // 1. Direct match on expected word
-            if (ArabicNormalizer.wordsMatch(token, targetWord.normalizedForms)) {
+            if (ArabicNormalizer.wordsMatch(token, targetWord.normalizedForms, strictnessLevel)) {
+                pendingUnmatched.clear()
                 markMatched(mutableAyahs, ayahIdx, wordIdx, resolvedWords)
                 matchedCount++
                 val next = advanceCursor(mutableAyahs, ayahIdx, wordIdx, completedAyahs)
@@ -136,7 +160,10 @@ object RecitationMatcher {
                 val nWord = mutableAyahs[nextTarget.ayahIndex].words[nextTarget.wordIndex]
                 val joinedTarget = targetWord.normalizedForms.firstOrNull().orEmpty() +
                     nWord.normalizedForms.firstOrNull().orEmpty()
-                if (joinedTarget.isNotEmpty() && ArabicNormalizer.wordsMatch(token, listOf(joinedTarget))) {
+                if (joinedTarget.isNotEmpty() &&
+                    ArabicNormalizer.wordsMatch(token, listOf(joinedTarget), strictnessLevel)
+                ) {
+                    pendingUnmatched.clear()
                     markMatched(mutableAyahs, ayahIdx, wordIdx, resolvedWords)
                     markMatched(mutableAyahs, nextTarget.ayahIndex, nextTarget.wordIndex, resolvedWords)
                     matchedCount += 2
@@ -153,7 +180,10 @@ object RecitationMatcher {
             if (tIdx + 1 < spokenTokens.size) {
                 val nextToken = ArabicNormalizer.normalize(spokenTokens[tIdx + 1])
                 val mergedSpoken = token + nextToken
-                if (nextToken.isNotEmpty() && ArabicNormalizer.wordsMatch(mergedSpoken, targetWord.normalizedForms)) {
+                if (nextToken.isNotEmpty() &&
+                    ArabicNormalizer.wordsMatch(mergedSpoken, targetWord.normalizedForms, strictnessLevel)
+                ) {
+                    pendingUnmatched.clear()
                     markMatched(mutableAyahs, ayahIdx, wordIdx, resolvedWords)
                     matchedCount++
                     val next = advanceCursor(mutableAyahs, ayahIdx, wordIdx, completedAyahs)
@@ -169,23 +199,31 @@ object RecitationMatcher {
             if (prevMissed != null &&
                 ArabicNormalizer.wordsMatch(
                     token,
-                    mutableAyahs[prevMissed.ayahIndex].words[prevMissed.wordIndex].normalizedForms
+                    mutableAyahs[prevMissed.ayahIndex].words[prevMissed.wordIndex].normalizedForms,
+                    strictnessLevel
                 )
             ) {
+                pendingUnmatched.clear()
                 markMatched(mutableAyahs, prevMissed.ayahIndex, prevMissed.wordIndex, resolvedWords)
+                val recoveredAyah = mutableAyahs[prevMissed.ayahIndex]
+                if (!recoveredAyah.isCompleted && recoveredAyah.words.all { it.state == WordState.MATCHED }) {
+                    mutableAyahs[prevMissed.ayahIndex] = recoveredAyah.copy(isCompleted = true)
+                    completedAyahs.add(prevMissed.ayahIndex)
+                }
                 matchedCount++
                 tIdx++
                 continue
             }
 
-            // 5. Lookahead recovery — ONLY flag skipped words if the reciter genuinely moved ahead
-            val lookaheadMatch = findLookaheadMatch(mutableAyahs, ayahIdx, wordIdx, token)
+            // 5. Lookahead recovery — flag skipped or substituted words accurately
+            val window = if (recordMistakes) FINAL_LOOKAHEAD_WINDOW else LOOKAHEAD_WINDOW
+            val lookaheadMatch = findLookaheadMatch(mutableAyahs, ayahIdx, wordIdx, token, window, strictnessLevel)
             if (lookaheadMatch != null) {
-                // Only commit a multi-word skip if it's confirmed on final result OR a clean 1-word skip
                 val skipSteps = countWordsBetween(mutableAyahs, WordCursor(ayahIdx, wordIdx), lookaheadMatch)
                 if (recordMistakes || skipSteps == 1) {
                     var scanAyah = ayahIdx
                     var scanWord = wordIdx
+                    var unmatchedIdx = 0
                     while (scanAyah < lookaheadMatch.ayahIndex ||
                         (scanAyah == lookaheadMatch.ayahIndex && scanWord < lookaheadMatch.wordIndex)
                     ) {
@@ -195,13 +233,15 @@ object RecitationMatcher {
                             setWordState(mutableAyahs, scanAyah, scanWord, WordState.MISSED)
                             missedCount++
                             if (recordMistakes) {
-                                val analysis = ArabicNormalizer.analyzeWordDifference(skippedWord.text, "")
+                                val spokenSub = pendingUnmatched.getOrNull(unmatchedIdx).orEmpty()
+                                unmatchedIdx++
+                                val analysis = ArabicNormalizer.analyzeWordDifference(skippedWord.text, spokenSub)
                                 mistakes.add(
                                     DetectedMistake(
                                         surahNumber = skippedAyah.surahNumber,
                                         ayahNumber = skippedAyah.number,
                                         expectedWord = skippedWord.text,
-                                        spokenWord = "—",
+                                        spokenWord = spokenSub.ifBlank { "—" },
                                         category = analysis.category,
                                         explanationArabic = analysis.explanationArabic
                                     )
@@ -214,6 +254,7 @@ object RecitationMatcher {
                             scanWord = 0
                         }
                     }
+                    pendingUnmatched.clear()
                     markMatched(mutableAyahs, lookaheadMatch.ayahIndex, lookaheadMatch.wordIndex, resolvedWords)
                     matchedCount++
                     val next = advanceCursor(
@@ -229,9 +270,45 @@ object RecitationMatcher {
                 continue
             }
 
-            // 6. Silently ignore unrecognized noise, coughs, breaths, or ASR glitches
-            // (NO phantom mistakes invented out of nowhere!)
+            // 6. Buffer non-filler Arabic tokens so substitutions/wrong words are NOT silently discarded!
+            if (token.length >= 2 && token !in FILLER_TOKENS) {
+                pendingUnmatched.add(token)
+            }
             tIdx++
+        }
+
+        // Flush trailing substituted words on confirmed final utterances
+        // (e.g. "قل هو الله واحد" instead of "قل هو الله أحد", or "الضالين" instead of "الظالمين").
+        // Pre-match noise before a valid word was already cleared above, so pure noise stays ignored.
+        if (recordMistakes && pendingUnmatched.isNotEmpty() && (matchedCount > 0 || strictnessLevel == 2)) {
+            for (wrongToken in pendingUnmatched) {
+                while (ayahIdx < mutableAyahs.size && wordIdx >= mutableAyahs[ayahIdx].words.size) {
+                    ayahIdx++
+                    wordIdx = 0
+                }
+                if (ayahIdx >= mutableAyahs.size) break
+
+                val targetAyah = mutableAyahs[ayahIdx]
+                val targetWord = targetAyah.words[wordIdx]
+                if (targetWord.state == WordState.PENDING || targetWord.state == WordState.CURRENT) {
+                    setWordState(mutableAyahs, ayahIdx, wordIdx, WordState.MISSED)
+                    missedCount++
+                    val analysis = ArabicNormalizer.analyzeWordDifference(targetWord.text, wrongToken)
+                    mistakes.add(
+                        DetectedMistake(
+                            surahNumber = targetAyah.surahNumber,
+                            ayahNumber = targetAyah.number,
+                            expectedWord = targetWord.text,
+                            spokenWord = wrongToken,
+                            category = analysis.category,
+                            explanationArabic = analysis.explanationArabic
+                        )
+                    )
+                    val next = advanceCursor(mutableAyahs, ayahIdx, wordIdx, completedAyahs)
+                    ayahIdx = next.ayahIndex
+                    wordIdx = next.wordIndex
+                }
+            }
         }
 
         clearCurrentMarkers(mutableAyahs)
@@ -300,20 +377,22 @@ object RecitationMatcher {
         ayahs: List<Ayah>,
         startAyah: Int,
         startWord: Int,
-        token: String
+        token: String,
+        window: Int,
+        strictnessLevel: Int
     ): WordCursor? {
         var scanAyah = startAyah
         var scanWord = startWord + 1
         var steps = 0
 
-        while (steps < LOOKAHEAD_WINDOW && scanAyah < ayahs.size) {
+        while (steps < window && scanAyah < ayahs.size) {
             if (scanWord >= ayahs[scanAyah].words.size) {
                 scanAyah++
                 scanWord = 0
                 continue
             }
             val candidate = ayahs[scanAyah].words[scanWord]
-            if (ArabicNormalizer.wordsMatch(token, candidate.normalizedForms)) {
+            if (ArabicNormalizer.wordsMatch(token, candidate.normalizedForms, strictnessLevel)) {
                 return WordCursor(scanAyah, scanWord)
             }
             scanWord++
@@ -377,7 +456,8 @@ object RecitationMatcher {
         val currentAyah = ayahs[ayahIdx]
         val nextWord = wordIdx + 1
         return if (nextWord >= currentAyah.words.size) {
-            if (!currentAyah.isCompleted) {
+            val allMatched = currentAyah.words.all { it.state == WordState.MATCHED }
+            if (allMatched && !currentAyah.isCompleted) {
                 ayahs[ayahIdx] = currentAyah.copy(isCompleted = true)
                 completedAyahs.add(ayahIdx)
             }

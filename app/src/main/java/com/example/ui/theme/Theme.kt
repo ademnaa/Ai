@@ -54,20 +54,24 @@ val LocalRecitationColors = staticCompositionLocalOf { DefaultSemanticColors }
 
 val AppShapes = Shapes(
     small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(22.dp)
 )
 
 private fun buildLightColorScheme(p: ThemePalettePreset): ColorScheme {
     val primaryContainer = lerp(Color.White, p.primaryLight, 0.16f)
-    val onPrimaryContainer = lerp(Color.Black, p.primaryLight, 0.48f)
+    val onPrimaryContainer = lerp(Color.Black, p.primaryLight, 0.56f)
     val secondaryContainer = lerp(Color.White, p.secondaryLight, 0.18f)
-    val onSecondaryContainer = lerp(Color.Black, p.secondaryLight, 0.45f)
-    val onPrimary = if (p.primaryLight.luminance() > 0.48f) Color(0xFF141414) else Color.White
-    val onSecondary = if (p.secondaryLight.luminance() > 0.5f) Color(0xFF141414) else Color.White
-    val surfaceVariant = lerp(p.lightBgTint, p.primaryLight, 0.06f)
-    val outline = lerp(p.lightBgTint, Color(0xFF424242), 0.14f)
+    val onSecondaryContainer = lerp(Color.Black, p.secondaryLight, 0.52f)
+    val onPrimary = if (p.primaryLight.luminance() > 0.48f) Color(0xFF101315) else Color.White
+    val onSecondary = if (p.secondaryLight.luminance() > 0.5f) Color(0xFF101315) else Color.White
+    val canvasBg = lerp(p.lightBgTint, p.primaryLight, 0.02f)
+    val surfaceVariant = lerp(canvasBg, Color(0xFF1B2420), 0.06f)
+    val surfaceHigh = lerp(canvasBg, Color(0xFF1B2420), 0.11f)
+    val outline = lerp(canvasBg, Color(0xFF1B2420), 0.19f)
+    val softInk = Color(0xFF111916)
+    val mutedInk = Color(0xFF4F605A)
 
     return lightColorScheme(
         primary = p.primaryLight,
@@ -82,29 +86,33 @@ private fun buildLightColorScheme(p: ThemePalettePreset): ColorScheme {
         onTertiary = OnTerracottaLight,
         tertiaryContainer = TerracottaContainerLight,
         onTertiaryContainer = OnTerracottaContainerLight,
-        background = p.lightBgTint,
-        onBackground = InkOnSurfaceLight,
-        surface = p.lightBgTint,
-        onSurface = InkOnSurfaceLight,
-        surfaceContainerLow = Color.White,
+        background = canvasBg,
+        onBackground = softInk,
+        surface = canvasBg,
+        onSurface = softInk,
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = Color(0xFFFDFBF7),
         surfaceContainer = surfaceVariant,
+        surfaceContainerHigh = surfaceHigh,
         surfaceVariant = surfaceVariant,
-        onSurfaceVariant = MutedInkLight,
+        onSurfaceVariant = mutedInk,
         outlineVariant = outline,
         outline = outline
     )
 }
 
 private fun buildDarkColorScheme(p: ThemePalettePreset): ColorScheme {
-    val primaryContainer = lerp(p.darkBg, p.primaryDark, 0.24f)
-    val onPrimaryContainer = lerp(Color.White, p.primaryDark, 0.40f)
-    val secondaryContainer = lerp(p.darkBg, p.secondaryDark, 0.22f)
-    val onSecondaryContainer = lerp(Color.White, p.secondaryDark, 0.36f)
-    val onPrimary = if (p.primaryDark.luminance() > 0.45f) Color(0xFF0A1412) else Color.White
-    val onSecondary = if (p.secondaryDark.luminance() > 0.45f) Color(0xFF1C1406) else Color.White
-    val cardDark = lerp(p.darkBg, Color.White, 0.055f)
-    val variantDark = lerp(p.darkBg, p.primaryDark, 0.10f)
-    val borderDark = lerp(p.darkBg, Color.White, 0.14f)
+    val primaryContainer = lerp(p.darkBg, p.primaryDark, 0.22f)
+    val onPrimaryContainer = lerp(Color.White, p.primaryDark, 0.35f)
+    val secondaryContainer = lerp(p.darkBg, p.secondaryDark, 0.18f)
+    val onSecondaryContainer = lerp(Color.White, p.secondaryDark, 0.28f)
+    val onPrimary = if (p.primaryDark.luminance() > 0.42f) Color(0xFF042419) else Color.White
+    val onSecondary = if (p.secondaryDark.luminance() > 0.45f) Color(0xFF261B06) else Color.White
+    val canvasBg = p.darkBg
+    val cardDark = lerp(canvasBg, Color(0xFF152C24), 0.62f)
+    val variantDark = lerp(canvasBg, Color(0xFF1D3B31), 0.68f)
+    val highDark = lerp(canvasBg, Color(0xFF264C3F), 0.72f)
+    val borderDark = lerp(cardDark, p.primaryDark, 0.22f)
 
     return darkColorScheme(
         primary = p.primaryDark,
@@ -119,14 +127,16 @@ private fun buildDarkColorScheme(p: ThemePalettePreset): ColorScheme {
         onTertiary = OnTerracottaDark,
         tertiaryContainer = TerracottaContainerDark,
         onTertiaryContainer = OnTerracottaContainerDark,
-        background = p.darkBg,
-        onBackground = MoonlightInkDark,
-        surface = p.darkBg,
-        onSurface = MoonlightInkDark,
+        background = canvasBg,
+        onBackground = Color(0xFFF2EDE2),
+        surface = canvasBg,
+        onSurface = Color(0xFFF2EDE2),
+        surfaceContainerLowest = cardDark,
         surfaceContainerLow = cardDark,
         surfaceContainer = variantDark,
+        surfaceContainerHigh = highDark,
         surfaceVariant = variantDark,
-        onSurfaceVariant = MutedMoonlightDark,
+        onSurfaceVariant = Color(0xFF9BB2A7),
         outlineVariant = borderDark,
         outline = borderDark
     )
@@ -155,10 +165,10 @@ fun WaRattilTheme(
             missedBg = colorScheme.tertiaryContainer.copy(alpha = 0.85f),
             hintedWord = colorScheme.secondary,
             hintedBg = colorScheme.secondaryContainer.copy(alpha = 0.85f),
-            hiddenPill = if (darkTheme) Color(0xFF222A2E) else Color(0xFFEAE3D5),
-            hiddenPillBorder = if (darkTheme) Color(0xFF313C42) else Color(0xFFD7CEBC),
+            hiddenPill = if (darkTheme) Color(0xFF1A3129) else Color(0xFFEAE3D5),
+            hiddenPillBorder = if (darkTheme) Color(0xFF2B4D41) else Color(0xFFD7CEBC),
             cardBorder = colorScheme.outlineVariant,
-            activeCardBorder = colorScheme.primary.copy(alpha = 0.52f)
+            activeCardBorder = colorScheme.primary.copy(alpha = 0.55f)
         )
     }
 

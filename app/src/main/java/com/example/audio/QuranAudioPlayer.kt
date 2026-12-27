@@ -2,9 +2,18 @@ package com.example.audio
 
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.PlaybackParams
+import android.os.Build
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
 
 data class QuranReciter(
     val id: String,
@@ -41,21 +50,49 @@ object RecitersCatalog {
 sealed interface AudioPlaybackState {
     data object Idle : AudioPlaybackState
     data class Loading(val label: String) : AudioPlaybackState
-    data class Playing(val label: String, val remainingRepeats: Int) : AudioPlaybackState
+    data class Playing(
+        val label: String,
+        val remainingRepeats: Int,
+        val speed: Float = 1.0f,
+        val isOfflineLocal: Boolean = false
+    ) : AudioPlaybackState
+    data class WaitingForRecite(
+        val label: String,
+        val secondsRemaining: Int,
+        val speed: Float = 1.0f
+    ) : AudioPlaybackState
     data class Paused(val label: String) : AudioPlaybackState
     data class Error(val message: String) : AudioPlaybackState
 }
 
 /**
- * Lightweight streaming audio engine for real Quran Ayah review (with repeat loop)
- * and full Surah playback using authentic free CDNs (everyayah.com & mp3quran.net).
+ * Upgraded Quran audio & smart recitation-trainer engine:
+ * - Single ayah or ayah-range repeat (`startAyah..endAyah`)
+ * - Playback speed control (0.75x .. 1.5x via PlaybackParams)
+ * - Pause-for-user-recitation mode with live countdown between repeats/ayahs
+ * - Seamless offline local MP3 playback when a downloaded pack exists
  */
 class QuranAudioPlayer {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaPlayer: MediaPlayer? = null
-    private var currentUrl: String? = null
+    private var pauseCountdownJob: Job? = null
+
     private var currentLabel: String = ""
-    private var repeatsLeft: Int = 0
-    private var infiniteLoop: Boolean = false
+    private var currentSpeed: Float = 1.0f
+    private var currentIsOffline: Boolean = false
+
+    // Range trainer session state
+    private var trainerReciter: QuranReciter? = null
+    private var trainerSurahNumber: Int = 1
+    private var trainerSurahName: String = ""
+    private var trainerStartAyah: Int = 1
+    private var trainerEndAyah: Int = 1
+    private var trainerCurrentAyah: Int = 1
+    private var trainerRepeatsPerAyah: Int = 1
+    private var trainerCurrentAyahRepeatLeft: Int = 0
+    private var trainerInfiniteLoop: Boolean = false
+    private var trainerPauseSeconds: Int = 0
+    private var trainerLocalFileResolver: ((String, Int, Int) -> File?)? = null
 
     private val _state = MutableStateFlow<AudioPlaybackState>(AudioPlaybackState.Idle)
     val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
@@ -65,60 +102,201 @@ class QuranAudioPlayer {
         surahNumber: Int,
         surahName: String,
         ayahNumber: Int,
-        repeatCount: Int = 1 // 0 means infinite loop
+        repeatCount: Int = 1, // 0 means infinite loop
+        speed: Float = 1.0f,
+        pauseSecondsForRecite: Int = 0,
+        localFileResolver: ((String, Int, Int) -> File?)? = null
     ) {
-        val url = RecitersCatalog.ayahAudioUrl(reciter, surahNumber, ayahNumber)
-        val label = "${reciter.nameArabic} • $surahName ($ayahNumber)"
-        playUrl(url, label, repeatCount)
+        playRange(
+            reciter = reciter,
+            surahNumber = surahNumber,
+            surahName = surahName,
+            startAyah = ayahNumber,
+            endAyah = ayahNumber,
+            repeatsPerAyah = repeatCount,
+            speed = speed,
+            pauseSecondsForRecite = pauseSecondsForRecite,
+            localFileResolver = localFileResolver
+        )
+    }
+
+    fun playRange(
+        reciter: QuranReciter,
+        surahNumber: Int,
+        surahName: String,
+        startAyah: Int,
+        endAyah: Int,
+        repeatsPerAyah: Int = 1, // 0 = infinite
+        speed: Float = 1.0f,
+        pauseSecondsForRecite: Int = 0,
+        localFileResolver: ((String, Int, Int) -> File?)? = null
+    ) {
+        stop()
+        val safeStart = startAyah.coerceAtLeast(1)
+        val safeEnd = endAyah.coerceAtLeast(safeStart)
+        trainerReciter = reciter
+        trainerSurahNumber = surahNumber
+        trainerSurahName = surahName
+        trainerStartAyah = safeStart
+        trainerEndAyah = safeEnd
+        trainerCurrentAyah = safeStart
+        trainerRepeatsPerAyah = repeatsPerAyah
+        trainerInfiniteLoop = repeatsPerAyah == 0
+        trainerCurrentAyahRepeatLeft = if (trainerInfiniteLoop) 0 else (repeatsPerAyah - 1).coerceAtLeast(0)
+        currentSpeed = speed.coerceIn(0.75f, 1.5f)
+        trainerPauseSeconds = pauseSecondsForRecite.coerceIn(0, 20)
+        trainerLocalFileResolver = localFileResolver
+
+        playCurrentTrainerAyah()
+    }
+
+    private fun playCurrentTrainerAyah() {
+        val reciter = trainerReciter ?: return
+        val localFile = trainerLocalFileResolver?.invoke(reciter.id, trainerSurahNumber, trainerCurrentAyah)
+        val rangeTag = if (trainerStartAyah == trainerEndAyah) {
+            "(${trainerCurrentAyah})"
+        } else {
+            "(${trainerCurrentAyah} من ${trainerStartAyah}-${trainerEndAyah})"
+        }
+        val label = "${reciter.nameArabic} • $trainerSurahName $rangeTag"
+        val source = localFile?.absolutePath ?: RecitersCatalog.ayahAudioUrl(reciter, trainerSurahNumber, trainerCurrentAyah)
+        currentIsOffline = localFile != null
+        playSource(
+            dataSource = source,
+            label = label,
+            speed = currentSpeed,
+            isOffline = currentIsOffline,
+            onCompleted = { handleTrainerAyahCompleted() }
+        )
+    }
+
+    private fun handleTrainerAyahCompleted() {
+        val advanceAction: () -> Unit = {
+            when {
+                trainerInfiniteLoop -> playCurrentTrainerAyah()
+                trainerCurrentAyahRepeatLeft > 0 -> {
+                    trainerCurrentAyahRepeatLeft--
+                    playCurrentTrainerAyah()
+                }
+                trainerCurrentAyah < trainerEndAyah -> {
+                    trainerCurrentAyah++
+                    trainerCurrentAyahRepeatLeft = (trainerRepeatsPerAyah - 1).coerceAtLeast(0)
+                    playCurrentTrainerAyah()
+                }
+                else -> stop()
+            }
+        }
+
+        if (trainerPauseSeconds > 0) {
+            releasePlayerOnly()
+            pauseCountdownJob?.cancel()
+            pauseCountdownJob = scope.launch {
+                for (sec in trainerPauseSeconds downTo 1) {
+                    _state.value = AudioPlaybackState.WaitingForRecite(
+                        label = "ردّد الآية الآن • $trainerSurahName ($trainerCurrentAyah)",
+                        secondsRemaining = sec,
+                        speed = currentSpeed
+                    )
+                    delay(1000L)
+                }
+                advanceAction()
+            }
+        } else {
+            advanceAction()
+        }
     }
 
     fun playSurah(
         reciter: QuranReciter,
         surahNumber: Int,
-        surahName: String
+        surahName: String,
+        speed: Float = 1.0f
     ) {
+        stop()
+        trainerReciter = null
+        currentSpeed = speed.coerceIn(0.75f, 1.5f)
+        currentIsOffline = false
         val url = RecitersCatalog.surahAudioUrl(reciter, surahNumber)
         val label = "سورة $surahName • ${reciter.nameArabic}"
-        playUrl(url, label, repeatCount = 1)
+        playSource(url, label, currentSpeed, isOffline = false, onCompleted = { stop() })
     }
 
     fun playRadioStream(nameArabic: String, streamUrl: String) {
-        playUrl(streamUrl, nameArabic, repeatCount = 1)
+        stop()
+        trainerReciter = null
+        currentSpeed = 1.0f
+        currentIsOffline = false
+        playSource(streamUrl, nameArabic, 1.0f, isOffline = false, onCompleted = { stop() })
+    }
+
+    fun updateSpeed(speed: Float) {
+        val safe = speed.coerceIn(0.75f, 1.5f)
+        currentSpeed = safe
+        val mp = mediaPlayer ?: return
+        applySpeed(mp, safe)
+        val cur = _state.value
+        if (cur is AudioPlaybackState.Playing) {
+            _state.value = cur.copy(speed = safe)
+        }
     }
 
     fun togglePauseResume() {
+        val cur = _state.value
+        if (cur is AudioPlaybackState.WaitingForRecite) {
+            pauseCountdownJob?.cancel()
+            playCurrentTrainerAyah()
+            return
+        }
         val player = mediaPlayer ?: return
-        when (_state.value) {
+        when (cur) {
             is AudioPlaybackState.Playing -> {
                 runCatching { player.pause() }
                 _state.value = AudioPlaybackState.Paused(currentLabel)
             }
             is AudioPlaybackState.Paused -> {
-                runCatching { player.start() }
-                _state.value = AudioPlaybackState.Playing(currentLabel, if (infiniteLoop) -1 else repeatsLeft)
+                runCatching {
+                    applySpeed(player, currentSpeed)
+                    player.start()
+                }
+                _state.value = AudioPlaybackState.Playing(
+                    label = currentLabel,
+                    remainingRepeats = if (trainerInfiniteLoop) -1 else trainerCurrentAyahRepeatLeft,
+                    speed = currentSpeed,
+                    isOfflineLocal = currentIsOffline
+                )
             }
             else -> Unit
         }
     }
 
     fun stop() {
+        pauseCountdownJob?.cancel()
+        pauseCountdownJob = null
+        releasePlayerOnly()
+        trainerReciter = null
+        trainerCurrentAyahRepeatLeft = 0
+        trainerInfiniteLoop = false
+        trainerPauseSeconds = 0
+        _state.value = AudioPlaybackState.Idle
+    }
+
+    private fun releasePlayerOnly() {
         runCatching {
             mediaPlayer?.stop()
             mediaPlayer?.release()
         }
         mediaPlayer = null
-        currentUrl = null
-        repeatsLeft = 0
-        infiniteLoop = false
-        _state.value = AudioPlaybackState.Idle
     }
 
-    private fun playUrl(url: String, label: String, repeatCount: Int) {
-        stop()
-        currentUrl = url
+    private fun playSource(
+        dataSource: String,
+        label: String,
+        speed: Float,
+        isOffline: Boolean,
+        onCompleted: () -> Unit
+    ) {
+        releasePlayerOnly()
         currentLabel = label
-        infiniteLoop = repeatCount == 0
-        repeatsLeft = if (infiniteLoop) 0 else (repeatCount - 1).coerceAtLeast(0)
         _state.value = AudioPlaybackState.Loading(label)
 
         runCatching {
@@ -129,32 +307,44 @@ class QuranAudioPlayer {
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
-                setDataSource(url)
+                setDataSource(dataSource)
                 setOnPreparedListener { prepared ->
+                    applySpeed(prepared, speed)
                     prepared.start()
-                    _state.value = AudioPlaybackState.Playing(label, if (infiniteLoop) -1 else repeatsLeft)
+                    _state.value = AudioPlaybackState.Playing(
+                        label = label,
+                        remainingRepeats = if (trainerInfiniteLoop) -1 else trainerCurrentAyahRepeatLeft,
+                        speed = speed,
+                        isOfflineLocal = isOffline
+                    )
                 }
-                setOnCompletionListener { completed ->
-                    if (infiniteLoop || repeatsLeft > 0) {
-                        if (!infiniteLoop) repeatsLeft--
-                        runCatching {
-                            completed.seekTo(0)
-                            completed.start()
-                            _state.value = AudioPlaybackState.Playing(label, if (infiniteLoop) -1 else repeatsLeft)
-                        }.onFailure { stop() }
-                    } else {
-                        stop()
-                    }
+                setOnCompletionListener {
+                    onCompleted()
                 }
                 setOnErrorListener { _, _, _ ->
-                    _state.value = AudioPlaybackState.Error("تعذّر تشغيل الصوت — تأكد من اتصال الإنترنت")
+                    _state.value = AudioPlaybackState.Error("تعذّر تشغيل الصوت — تأكد من الإنترنت أو حمّل الحزمة")
                     true
                 }
                 prepareAsync()
             }
             mediaPlayer = mp
         }.onFailure {
-            _state.value = AudioPlaybackState.Error("تعذّر تشغيل الصوت — تأكد من اتصال الإنترنت")
+            _state.value = AudioPlaybackState.Error("تعذّر تشغيل الصوت — تأكد من الإنترنت أو حمّل الحزمة")
+        }
+    }
+
+    private fun applySpeed(mp: MediaPlayer, speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && speed != 1.0f) {
+            runCatching {
+                val params = PlaybackParams().setSpeed(speed.coerceIn(0.75f, 1.5f))
+                mp.playbackParams = params
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val params = mp.playbackParams
+                params.speed = 1.0f
+                mp.playbackParams = params
+            }
         }
     }
 

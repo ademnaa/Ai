@@ -22,8 +22,23 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LibraryBooks
@@ -32,11 +47,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,7 +90,12 @@ import com.example.ui.components.SurahCompletedBanner
 import com.example.ui.components.SurahOrnamentalBanner
 import com.example.ui.components.SurahPickerSheet
 import com.example.ui.components.TafsirBottomSheet
+import com.example.data.model.StudyLibraryData
+import com.example.speech.VoiceCaptureMode
+import com.example.ui.components.RecitationTrainerSheet
+import com.example.ui.components.VoiceStatusAndSuggestionsBar
 import com.example.ui.components.WordHintDialog
+import com.example.ui.components.islamicMandalaBackground
 import com.example.ui.screens.AzkarScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.ProfileHubScreen
@@ -137,61 +163,86 @@ fun RecitationScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                tonalElevation = 3.dp
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                val navColors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                )
-                NavigationBarItem(
-                    selected = state.activeTab == AppTab.RECITATION,
-                    onClick = { viewModel.selectTab(AppTab.RECITATION) },
-                    icon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null) },
-                    label = { Text("المصحف", maxLines = 1) },
-                    colors = navColors,
-                    modifier = Modifier.testTag("tab_recitation")
-                )
-                NavigationBarItem(
-                    selected = state.activeTab == AppTab.AZKAR,
-                    onClick = { viewModel.selectTab(AppTab.AZKAR) },
-                    icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
-                    label = { Text("الأذكار", maxLines = 1) },
-                    colors = navColors,
-                    modifier = Modifier.testTag("tab_azkar")
-                )
-                NavigationBarItem(
-                    selected = state.activeTab == AppTab.WORSHIP,
-                    onClick = { viewModel.selectTab(AppTab.WORSHIP) },
-                    icon = { Icon(Icons.Rounded.Explore, contentDescription = null) },
-                    label = { Text("الصلاة", maxLines = 1) },
-                    colors = navColors,
-                    modifier = Modifier.testTag("tab_worship")
-                )
-                NavigationBarItem(
-                    selected = state.activeTab == AppTab.LIBRARY,
-                    onClick = { viewModel.selectTab(AppTab.LIBRARY) },
-                    icon = { Icon(Icons.Rounded.LibraryBooks, contentDescription = null) },
-                    label = { Text("المكتبة", maxLines = 1) },
-                    colors = navColors,
-                    modifier = Modifier.testTag("tab_library")
-                )
-                NavigationBarItem(
-                    selected = state.activeTab == AppTab.PROFILE,
-                    onClick = { viewModel.selectTab(AppTab.PROFILE) },
-                    icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                    label = { Text("حسابي", maxLines = 1) },
-                    colors = navColors,
-                    modifier = Modifier.testTag("tab_profile")
-                )
+                Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(64.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ArchitecturalNavTab(
+                            label = "المصحف",
+                            selectedIcon = Icons.AutoMirrored.Rounded.MenuBook,
+                            unselectedIcon = Icons.AutoMirrored.Outlined.MenuBook,
+                            selected = state.activeTab == AppTab.RECITATION,
+                            testTag = "tab_recitation",
+                            onClick = { viewModel.selectTab(AppTab.RECITATION) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ArchitecturalNavTab(
+                            label = "الأذكار",
+                            selectedIcon = Icons.Rounded.AutoAwesome,
+                            unselectedIcon = Icons.Outlined.AutoAwesome,
+                            selected = state.activeTab == AppTab.AZKAR,
+                            testTag = "tab_azkar",
+                            onClick = { viewModel.selectTab(AppTab.AZKAR) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ArchitecturalNavTab(
+                            label = "الصلاة",
+                            selectedIcon = Icons.Rounded.Explore,
+                            unselectedIcon = Icons.Outlined.Explore,
+                            selected = state.activeTab == AppTab.WORSHIP,
+                            testTag = "tab_worship",
+                            onClick = { viewModel.selectTab(AppTab.WORSHIP) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ArchitecturalNavTab(
+                            label = "المكتبة",
+                            selectedIcon = Icons.Rounded.LibraryBooks,
+                            unselectedIcon = Icons.Outlined.LibraryBooks,
+                            selected = state.activeTab == AppTab.LIBRARY,
+                            testTag = "tab_library",
+                            onClick = { viewModel.selectTab(AppTab.LIBRARY) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ArchitecturalNavTab(
+                            label = "حسابي",
+                            selectedIcon = Icons.Rounded.Person,
+                            unselectedIcon = Icons.Outlined.Person,
+                            selected = state.activeTab == AppTab.PROFILE,
+                            testTag = "tab_profile",
+                            onClick = { viewModel.selectTab(AppTab.PROFILE) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
     ) { innerPadding ->
+        val primaryGlow = MaterialTheme.colorScheme.primary
+        val goldGlow = MaterialTheme.colorScheme.secondary
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .islamicMandalaBackground(
+                    accentColor = primaryGlow,
+                    goldAccent = goldGlow,
+                    isDark = isDarkTheme
+                )
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -228,6 +279,7 @@ fun RecitationScreen(
                                     viewModel.setViewMode(RecitationViewMode.CARDS)
                                 },
                                 onToggleTheme = { viewModel.toggleDarkMode(isDarkTheme) },
+                                onOpenTafsir = viewModel::openTafsirForMushafPage,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -309,7 +361,11 @@ fun RecitationScreen(
                                                     onPreviousPage = viewModel::previousMushafPage,
                                                     onNextPage = viewModel::nextMushafPage,
                                                     onAyahSelected = viewModel::selectAyah,
-                                                    onWordClick = viewModel::onWordTapped
+                                                    onWordClick = viewModel::onWordTapped,
+                                                    onToggleViewMode = viewModel::toggleViewMode,
+                                                    onOpenRealMushaf = {
+                                                        viewModel.setViewMode(RecitationViewMode.REAL_MUSHAF)
+                                                    }
                                                 )
                                             }
                                             item {
@@ -340,6 +396,40 @@ fun RecitationScreen(
                                             ),
                                             verticalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
+                                            item(key = "cards_switch_mushaf") {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.End
+                                                ) {
+                                                    Surface(
+                                                        onClick = viewModel::toggleViewMode,
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                        modifier = Modifier
+                                                            .height(48.dp)
+                                                            .testTag("view_mode_toggle_button")
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 14.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Text(
+                                                                text = "التبديل إلى صفحة المصحف",
+                                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                             item(key = "surah_banner") {
                                                 SurahOrnamentalBanner(
                                                     surah = state.currentSurah,
@@ -423,6 +513,7 @@ fun RecitationScreen(
                         LibraryScreen(
                             progress = state.progress,
                             quiz = state.quiz,
+                            currentSurahNumber = state.currentSurah.number,
                             currentSurahName = state.currentSurah.nameArabic,
                             onOpenDuaKhatm = {
                                 openDuaKhatmFlag = true
@@ -430,6 +521,7 @@ fun RecitationScreen(
                             },
                             onJumpToMushafPage = viewModel::jumpToMushafPageAndOpen,
                             onToggleMemorizedJuz = viewModel::toggleMemorizedJuz,
+                            onToggleMemorizedSurah = viewModel::toggleMemorizedSurah,
                             onStartNewKhatmah = viewModel::incrementKhatmahCount,
                             onSelectReciter = viewModel::setSelectedReciter,
                             onPlaySurahAudio = viewModel::playSurahAudio,
@@ -439,7 +531,27 @@ fun RecitationScreen(
                             onQuizStart = viewModel::startQuiz,
                             onQuizSelectOption = viewModel::selectQuizOption,
                             onQuizNextQuestion = viewModel::nextQuizQuestion,
-                            onQuizExit = viewModel::exitQuiz
+                            onQuizExit = viewModel::exitQuiz,
+                            mistakes = state.mistakes,
+                            studyLibrary = state.studyLibrary,
+                            currentPage = state.currentMushafPage,
+                            offlinePacks = state.offlinePacks,
+                            offlinePackStates = state.offlinePackStates,
+                            storageSummary = state.storageSummary,
+                            onPracticeMistakeAyah = viewModel::practiceMistakeAyah,
+                            onPlayMistakeAyah = { sNum, sName, aNum ->
+                                viewModel.playAyahAudio(sNum, sName, aNum, repeatCount = 1)
+                            },
+                            onPlayAudioClip = viewModel::playAudioClip,
+                            onAddFolder = viewModel::addBookmarkFolder,
+                            onAddNoteBookmark = { folderId, page, sNum, sName, note ->
+                                viewModel.addNoteBookmark(folderId, page, sNum, sName, note)
+                            },
+                            onDeleteBookmark = viewModel::deleteBookmarkEntry,
+                            onDeleteClip = viewModel::deleteAudioClip,
+                            onStartOrResumePack = viewModel::startOrResumeOfflinePack,
+                            onPausePack = viewModel::pauseOfflinePack,
+                            onDeletePack = viewModel::deleteOfflinePack
                         )
                     }
 
@@ -459,12 +571,26 @@ fun RecitationScreen(
             }
 
             if (state.activeTab == AppTab.RECITATION && !isRealMushafActive) {
-                Box(
+                val captureMode = remember(state.progress.voiceCaptureMode) {
+                    runCatching { VoiceCaptureMode.valueOf(state.progress.voiceCaptureMode) }
+                        .getOrDefault(VoiceCaptureMode.AUTO_CONTINUOUS)
+                }
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .widthIn(max = 640.dp)
                         .fillMaxWidth()
                 ) {
+                    VoiceStatusAndSuggestionsBar(
+                        pipelineState = state.voicePipelineState,
+                        captureMode = captureMode,
+                        noiseFilterEnabled = state.progress.voiceNoiseFilterEnabled,
+                        onToggleCaptureMode = viewModel::toggleVoiceCaptureMode,
+                        onConfirmCandidate = viewModel::confirmVoiceSuggestion,
+                        onDismissSuggestions = viewModel::dismissVoiceSuggestions,
+                        onRetryVoice = viewModel::retryVoiceCommand,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                     BottomControlDock(
                         isListening = state.isListening,
                         audioLevel = state.audioLevel,
@@ -475,7 +601,8 @@ fun RecitationScreen(
                         onReplayAyah = viewModel::replayCurrentAyah,
                         onNextAyah = viewModel::nextAyah,
                         onSelectSurah = { showSurahPicker = true },
-                        onOpenReferences = { showReviewReferences = true }
+                        onOpenReferences = { showReviewReferences = true },
+                        onDismissStatus = viewModel::dismissStatusMessage
                     )
                 }
             }
@@ -537,7 +664,25 @@ fun RecitationScreen(
                 viewModel.playSurahAudio(state.currentSurah.number, state.currentSurah.nameArabic)
             },
             onOpenTafsir = viewModel::loadTafsirForCurrentAyah,
+            onOpenTrainer = viewModel::openRecitationTrainer,
             onDismiss = { showReviewReferences = false }
+        )
+    }
+
+    if (state.showRecitationTrainer) {
+        val activeAyahNum = state.ayahs.getOrNull(state.activeAyahIndex)?.number ?: 1
+        RecitationTrainerSheet(
+            surahNumber = state.currentSurah.number,
+            surahName = state.currentSurah.nameArabic,
+            verseCount = state.currentSurah.verseCount,
+            initialAyah = activeAyahNum,
+            selectedReciterId = state.progress.selectedReciterId,
+            initialSpeed = state.progress.audioPlaybackSpeed,
+            initialPauseSec = state.progress.pauseForReciteSeconds,
+            onSelectReciter = viewModel::setSelectedReciter,
+            onStartTraining = viewModel::startRecitationTraining,
+            onSaveAudioClip = viewModel::saveAudioClip,
+            onDismiss = viewModel::dismissRecitationTrainer
         )
     }
 
@@ -549,6 +694,18 @@ fun RecitationScreen(
             },
             onRetry = {
                 viewModel.loadTafsirForAyah(tafsir.surahNumber, tafsir.surahName, tafsir.ayahNumber, tafsir.ayahText)
+            },
+            onPreviousAyah = { viewModel.stepTafsirAyah(-1) },
+            onNextAyah = { viewModel.stepTafsirAyah(1) },
+            onSaveNoteBookmark = {
+                viewModel.addNoteBookmark(
+                    folderId = StudyLibraryData.DEFAULT_NOTES_FOLDER_ID,
+                    page = state.currentMushafPage,
+                    surahNumber = tafsir.surahNumber,
+                    surahName = tafsir.surahName,
+                    note = "تفسير الآية ${tafsir.ayahNumber}: ${tafsir.ayahText.take(60)}",
+                    ayahNumber = tafsir.ayahNumber
+                )
             },
             onDismiss = viewModel::dismissTafsir
         )
@@ -573,3 +730,79 @@ fun RecitationScreen(
         )
     }
 }
+
+@Composable
+private fun ArchitecturalNavTab(
+    label: String,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(180),
+        label = "nav_tab_fg"
+    )
+    val indicatorColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = tween(180),
+        label = "nav_tab_bar"
+    )
+    val glowColor = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent
+
+    Column(
+        modifier = modifier
+            .height(64.dp)
+            .drawBehind {
+                if (selected) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(glowColor, Color.Transparent)
+                        )
+                    )
+                }
+            }
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
+                .background(indicatorColor)
+        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.padding(bottom = 8.dp)
+        ) {
+            Icon(
+                imageVector = if (selected) selectedIcon else unselectedIcon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(23.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    fontSize = 11.5.sp
+                ),
+                color = contentColor,
+                maxLines = 1
+            )
+        }
+    }
+}
+

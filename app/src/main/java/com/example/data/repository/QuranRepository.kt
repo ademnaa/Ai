@@ -97,32 +97,59 @@ class QuranRepository(
         type: QuizType,
         scope: QuizScope,
         currentSurahNumber: Int,
+        completedSurahs: Set<Int>,
+        memorizedSurahs: Set<Int>,
+        memorizedJuz: Set<Int>,
+        memorizedAyahKeys: Set<String>,
         count: Int = 5
     ): List<QuizQuestion> = withContext(Dispatchers.IO) {
         val map = ensureLoaded()
-        val poolSurahs = when (scope) {
-            QuizScope.ALL_QURAN -> (1..114).toList()
-            QuizScope.JUZ_AMMA -> (78..114).toList()
-            QuizScope.CURRENT_SURAH -> listOf(currentSurahNumber)
-        }
+        val fullSurahs = completedSurahs + memorizedSurahs
 
-        val effectivePool = if (type == QuizType.IDENTIFY_SURAH && poolSurahs.size < 4) {
-            (78..114).toList()
-        } else {
-            poolSurahs
+        fun isVerseMemorized(surahNum: Int, verse: BundledVerse): Boolean {
+            return surahNum in fullSurahs ||
+                verse.juz in memorizedJuz ||
+                "$surahNum:${verse.number}" in memorizedAyahKeys
         }
 
         val candidates = mutableListOf<Pair<Int, BundledVerse>>()
-        effectivePool.forEach { sNum ->
+        val memorizedVerseKeys = HashSet<String>()
+        val generalPool = mutableListOf<Pair<Int, BundledVerse>>()
+
+        val surahNumbers = when (scope) {
+            QuizScope.CURRENT_SURAH_MEMORIZED -> listOf(currentSurahNumber)
+            QuizScope.MEMORIZED_JUZS,
+            QuizScope.ALL_MEMORIZED -> (1..114).toList()
+        }
+
+        (1..114).forEach { sNum ->
             val verses = map[sNum]?.verses.orEmpty()
             verses.forEach { v ->
                 if (tokenizeVerseText(v.text).size >= 3) {
-                    candidates.add(sNum to v)
+                    generalPool.add(sNum to v)
+                }
+            }
+        }
+
+        surahNumbers.forEach { sNum ->
+            val verses = map[sNum]?.verses.orEmpty()
+            verses.forEach { v ->
+                val inScope = when (scope) {
+                    QuizScope.ALL_MEMORIZED -> isVerseMemorized(sNum, v)
+                    QuizScope.MEMORIZED_JUZS -> v.juz in memorizedJuz
+                    QuizScope.CURRENT_SURAH_MEMORIZED -> sNum == currentSurahNumber && isVerseMemorized(sNum, v)
+                }
+                if (inScope) {
+                    memorizedVerseKeys.add("$sNum:${v.number}")
+                    if (tokenizeVerseText(v.text).size >= 3) {
+                        candidates.add(sNum to v)
+                    }
                 }
             }
         }
         if (candidates.isEmpty()) return@withContext emptyList()
 
+        val distractorPool = if (candidates.size >= 4) candidates else generalPool
         val rng = Random(System.currentTimeMillis())
         val selected = candidates.shuffled(rng).take(count * 3)
         val questions = mutableListOf<QuizQuestion>()
@@ -131,8 +158,8 @@ class QuranRepository(
             if (questions.size >= count) break
             val info = SurahCatalog.findByNumber(surahNum)
             val question = when (type) {
-                QuizType.COMPLETE_WORD -> buildCompleteWordQuestion(info, verse, candidates, rng)
-                QuizType.NEXT_VERSE -> buildNextVerseQuestion(info, verse, map, candidates, rng)
+                QuizType.COMPLETE_WORD -> buildCompleteWordQuestion(info, verse, distractorPool, rng)
+                QuizType.NEXT_VERSE -> buildNextVerseQuestion(info, verse, map, memorizedVerseKeys, distractorPool, rng)
                 QuizType.IDENTIFY_SURAH -> buildIdentifySurahQuestion(info, verse, rng)
             }
             if (question != null) questions.add(question)
@@ -154,7 +181,7 @@ class QuranRepository(
 
         val distractors = mutableSetOf<String>()
         var attempts = 0
-        while (distractors.size < 3 && attempts < 60) {
+        while (distractors.size < 3 && attempts < 80) {
             attempts++
             val randVerse = pool[rng.nextInt(pool.size)].second
             val randTokens = tokenizeVerseText(randVerse.text)
@@ -184,15 +211,18 @@ class QuranRepository(
         info: SurahInfo,
         verse: BundledVerse,
         map: Map<Int, BundledSurah>,
+        memorizedVerseKeys: Set<String>,
         pool: List<Pair<Int, BundledVerse>>,
         rng: Random
     ): QuizQuestion? {
         val verses = map[info.number]?.verses.orEmpty()
         val nextVerse = verses.firstOrNull { it.number == verse.number + 1 } ?: return null
+        // Ensure BOTH the prompt verse and the next verse are within memorized content
+        if ("${info.number}:${nextVerse.number}" !in memorizedVerseKeys) return null
         val answerText = nextVerse.text
         val distractors = mutableSetOf<String>()
         var attempts = 0
-        while (distractors.size < 3 && attempts < 60) {
+        while (distractors.size < 3 && attempts < 80) {
             attempts++
             val candidate = pool[rng.nextInt(pool.size)].second.text
             if (candidate != answerText && candidate != verse.text && candidate.length <= 120) {

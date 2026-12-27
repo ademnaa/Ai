@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -27,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +42,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -51,15 +53,22 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.drawIslamicMandalaRosette
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
- * Real Qibla compass powered by Android SensorManager (Rotation Vector with Accel+Mag fallback)
- * and unified DisplayManager display rotation remapping (API 24-37+).
+ * Luxury Islamic Mandala Qibla compass powered by Android SensorManager
+ * (Rotation Vector with Accel+Mag fallback) and DisplayManager rotation remapping.
  */
 @Composable
 fun QiblaCompassCard(
@@ -162,11 +171,16 @@ fun QiblaCompassCard(
     )
     val primary = MaterialTheme.colorScheme.primary
     val gold = MaterialTheme.colorScheme.secondary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val trackColor = MaterialTheme.colorScheme.outlineVariant
+    val bgCircle = MaterialTheme.colorScheme.surfaceContainer
     val ringColor = if (isAligned) primary else MaterialTheme.colorScheme.outlineVariant
+    val textMeasurer = rememberTextMeasurer()
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
         border = BorderStroke(if (isAligned) 2.dp else 1.dp, ringColor),
         modifier = modifier.fillMaxWidth()
     ) {
@@ -175,119 +189,222 @@ fun QiblaCompassCard(
                 .fillMaxWidth()
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Pill Location Header
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Explore,
-                    contentDescription = null,
-                    tint = primary
-                )
-                Text(
-                    text = "اتجاه القبلة • $cityName",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Explore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = "اتجاه القبلة • $cityName",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = onSurface
+                    )
+                }
             }
 
+            // Full Islamic Mandala Degree Dial
             Box(
-                modifier = Modifier.size(230.dp),
+                modifier = Modifier.size(264.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val trackColor = MaterialTheme.colorScheme.outlineVariant
-                val bgCircle = MaterialTheme.colorScheme.surfaceContainer
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = size.width / 2f
                     val cy = size.height / 2f
                     val radius = size.minDimension / 2f - 10.dp.toPx()
 
-                    drawCircle(color = bgCircle, radius = radius)
+                    // Soft radial emerald glow around bezel
                     drawCircle(
-                        color = if (isAligned) primary else trackColor,
-                        radius = radius,
-                        style = Stroke(width = if (isAligned) 4.dp.toPx() else 2.dp.toPx())
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                (if (isAligned) primary else gold).copy(alpha = 0.18f),
+                                Color.Transparent
+                            ),
+                            center = Offset(cx, cy),
+                            radius = radius + 10.dp.toPx()
+                        ),
+                        radius = radius + 10.dp.toPx(),
+                        center = Offset(cx, cy)
                     )
 
-                    // Compass tick marks
-                    for (deg in 0 until 360 step 30) {
+                    // Dial disc & bezel ring
+                    drawCircle(color = bgCircle.copy(alpha = 0.9f), radius = radius, center = Offset(cx, cy))
+                    drawCircle(
+                        color = if (isAligned) primary else primary.copy(alpha = 0.52f),
+                        radius = radius,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = if (isAligned) 3.5.dp.toPx() else 2.dp.toPx())
+                    )
+                    drawCircle(
+                        color = gold.copy(alpha = 0.35f),
+                        radius = radius - 14.dp.toPx(),
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 0.9.dp.toPx())
+                    )
+
+                    // Central Islamic mandala rosette watermark
+                    drawIslamicMandalaRosette(
+                        center = Offset(cx, cy),
+                        outerRadius = radius * 0.50f,
+                        color = gold.copy(alpha = 0.28f),
+                        strokePx = 1.dp.toPx()
+                    )
+
+                    // 360° degree ticks (every 3° fine, every 15° medium, every 30° labeled)
+                    for (deg in 0 until 360 step 3) {
                         rotate(deg.toFloat(), pivot = Offset(cx, cy)) {
-                            val isMajor = deg % 90 == 0
-                            val startY = cy - radius + if (isMajor) 4.dp.toPx() else 8.dp.toPx()
-                            val endY = cy - radius + if (isMajor) 18.dp.toPx() else 14.dp.toPx()
+                            val isCardinal = deg % 90 == 0
+                            val is30 = deg % 30 == 0
+                            val startY = cy - radius + 3.dp.toPx()
+                            val endY = when {
+                                isCardinal -> startY + 12.dp.toPx()
+                                is30 -> startY + 10.dp.toPx()
+                                deg % 15 == 0 -> startY + 7.dp.toPx()
+                                else -> startY + 4.dp.toPx()
+                            }
                             drawLine(
-                                color = if (deg == 0) gold else trackColor,
+                                color = when {
+                                    deg == 0 -> gold
+                                    isCardinal -> gold.copy(alpha = 0.85f)
+                                    is30 -> onSurfaceVariant.copy(alpha = 0.75f)
+                                    else -> trackColor.copy(alpha = 0.65f)
+                                },
                                 start = Offset(cx, startY),
                                 end = Offset(cx, endY),
-                                strokeWidth = if (isMajor) 3.dp.toPx() else 1.5.dp.toPx(),
+                                strokeWidth = if (isCardinal) 2.4.dp.toPx() else if (is30) 1.5.dp.toPx() else 0.9.dp.toPx(),
                                 cap = StrokeCap.Round
                             )
                         }
                     }
 
-                    // Needle pointing toward Kaaba
+                    // Cardinal & 30-degree labels around the dial
+                    val labelRadius = radius - 26.dp.toPx()
+                    val cardinalLabels = mapOf(0 to "ش", 90 to "ق", 180 to "ج", 270 to "غ")
+                    for (deg in 0 until 360 step 30) {
+                        val label = cardinalLabels[deg] ?: "$deg°"
+                        val isCardinal = deg in cardinalLabels
+                        val rad = (deg - 90) * PI / 180.0
+                        val tx = cx + labelRadius * cos(rad).toFloat()
+                        val ty = cy + labelRadius * sin(rad).toFloat()
+                        val measured = textMeasurer.measure(
+                            text = label,
+                            style = TextStyle(
+                                fontSize = if (isCardinal) 14.sp else 10.sp,
+                                fontWeight = if (isCardinal) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isCardinal) gold else onSurfaceVariant
+                            )
+                        )
+                        drawText(
+                            textLayoutResult = measured,
+                            topLeft = Offset(tx - measured.size.width / 2f, ty - measured.size.height / 2f)
+                        )
+                    }
+
+                    // Gold-to-Mint Qibla Needle pointing toward Kaaba
                     rotate(animatedAngle, pivot = Offset(cx, cy)) {
-                        val needle = Path().apply {
-                            moveTo(cx, cy - radius + 24.dp.toPx())
-                            lineTo(cx - 12.dp.toPx(), cy)
-                            lineTo(cx + 12.dp.toPx(), cy)
+                        val tipY = cy - radius - 2.dp.toPx()
+                        val shaft = Path().apply {
+                            moveTo(cx, tipY)
+                            lineTo(cx - 8.dp.toPx(), cy)
+                            lineTo(cx + 8.dp.toPx(), cy)
                             close()
                         }
-                        drawPath(needle, color = if (isAligned) primary else gold)
-                        drawCircle(color = primary, radius = 9.dp.toPx(), center = Offset(cx, cy))
-                        drawCircle(color = Color.White, radius = 3.5.dp.toPx(), center = Offset(cx, cy))
+                        drawPath(
+                            path = shaft,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(gold, if (isAligned) primary else gold.copy(alpha = 0.85f)),
+                                startY = tipY,
+                                endY = cy
+                            )
+                        )
+                        // Subtle glowing tail
+                        val tail = Path().apply {
+                            moveTo(cx, cy + 28.dp.toPx())
+                            lineTo(cx - 5.dp.toPx(), cy)
+                            lineTo(cx + 5.dp.toPx(), cy)
+                            close()
+                        }
+                        drawPath(tail, color = primary.copy(alpha = 0.45f))
                     }
                 }
 
-                // North label at top
-                Text(
-                    text = "ش",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = gold,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 24.dp)
-                )
+                // Center Kaaba Emerald Badge
+                Surface(
+                    shape = CircleShape,
+                    color = primary,
+                    border = BorderStroke(2.dp, gold),
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mosque,
+                            contentDescription = "القبلة",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
 
+            // Gold-tinted Bearing Pill
             Surface(
                 shape = CircleShape,
-                color = if (isAligned) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
+                color = if (isAligned) primary.copy(alpha = 0.18f) else gold.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, if (isAligned) primary.copy(alpha = 0.65f) else gold.copy(alpha = 0.55f))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.NearMe,
                         contentDescription = null,
                         tint = if (isAligned) primary else gold,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                     Text(
                         text = when {
-                            !hasSensor -> "زاوية القبلة من الشمال: ${qiblaBearingDegrees.toInt()}° (جهازك بدون بوصلة)"
+                            !hasSensor -> "زاوية القبلة من الشمال: ${qiblaBearingDegrees.toInt()}° (بدون بوصلة)"
                             isAligned -> "أنت باتجاه القبلة تماماً (${qiblaBearingDegrees.toInt()}°)"
                             else -> "الزاوية نحو الكعبة: ${qiblaBearingDegrees.toInt()}° من الشمال"
                         },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (isAligned) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (isAligned) primary else gold,
                         textAlign = TextAlign.Center
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = if (hasSensor) {
-                    "ضع الهاتف أفقياً وأدره حتى يشير السهم إلى الأعلى ويتلوّن الإطار بالأخضر."
+                    "ضع الهاتف أفقياً وأدره حتى يشير السهم إلى الأعلى ويتلوّن الإطار بالأخضر"
                 } else {
                     "تم حساب الزاوية الجغرافية الدقيقة نحو مكة المكرمة من إحداثيات موقعك."
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }

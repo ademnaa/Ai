@@ -37,8 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -64,34 +62,45 @@ fun ChallengesScreen(
     ) {
         item {
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "التحديات اليومية والمرحلية",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = "المستوى ${level.level.toArabicDigits()} • ${level.titleArabic} (${progress.xp} XP)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
+                    Box(
+                        modifier = Modifier
+                            .size(width = 7.dp, height = 84.dp)
+                            .background(MaterialTheme.colorScheme.secondary)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "التحديات اليومية والمرحلية",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Text(
+                                text = "المستوى ${level.level.toArabicDigits()} • ${level.titleArabic} (${progress.xp} XP)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.MilitaryTech,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(38.dp)
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.MilitaryTech,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(40.dp)
-                    )
                 }
             }
         }
@@ -111,11 +120,11 @@ private fun ChallengeCard(
     onClaim: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (item.isClaimed) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            MaterialTheme.colorScheme.surfaceContainerLowest
         },
         border = BorderStroke(
             width = if (item.isCompleted && !item.isClaimed) 1.5.dp else 1.dp,
@@ -137,7 +146,10 @@ private fun ChallengeCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = item.titleArabic, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = item.titleArabic,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
                     Text(
                         text = item.descriptionArabic,
                         style = MaterialTheme.typography.bodyMedium,
@@ -145,14 +157,15 @@ private fun ChallengeCard(
                     )
                 }
                 Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f))
                 ) {
                     Text(
                         text = "+${item.rewardXp} XP",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -161,8 +174,8 @@ private fun ChallengeCard(
                 progress = { item.progressFraction },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(CircleShape)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(4.dp))
             )
 
             Row(
@@ -226,56 +239,58 @@ fun AwardsScreen(
     ) {
         // Digital Level & Certificate Hero Card
         item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                Color(0xFF0A4D38)
-                            )
-                        )
-                    )
-                    .padding(20.dp)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.EmojiEvents,
-                        contentDescription = null,
-                        tint = Color(0xFFEBD39D),
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Text(
-                        text = level.titleArabic,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = Color(0xFFFBF8F1)
-                    )
-                    Text(
-                        text = "المستوى ${level.level.toArabicDigits()} • ${progress.xp} XP",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color(0xFFEBD39D)
-                    )
-                    LinearProgressIndicator(
-                        progress = { levelRatio },
-                        color = Color(0xFFEBD39D),
-                        trackColor = Color.White.copy(alpha = 0.25f),
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(CircleShape)
+                            .size(width = 7.dp, height = 166.dp)
+                            .background(MaterialTheme.colorScheme.secondary)
                     )
-                    Text(
-                        text = "الأوسمة المفتوحة: ${unlockedCount.toArabicDigits()} من ${badges.size.toArabicDigits()}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color(0xFFD4EFE4)
-                    )
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(18.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.EmojiEvents,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = level.titleArabic,
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Text(
+                            text = "المستوى ${level.level.toArabicDigits()} • ${progress.xp} XP",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        LinearProgressIndicator(
+                            progress = { levelRatio },
+                            color = MaterialTheme.colorScheme.secondary,
+                            trackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                        Text(
+                            text = "الأوسمة المفتوحة: ${unlockedCount.toArabicDigits()} من ${badges.size.toArabicDigits()}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                        )
+                    }
                 }
             }
         }
@@ -347,11 +362,11 @@ fun AwardsScreen(
                     ) {
                         pair.forEach { badge ->
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = if (badge.isUnlocked) {
-                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                    MaterialTheme.colorScheme.secondaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                    MaterialTheme.colorScheme.surfaceContainerLowest
                                 },
                                 border = BorderStroke(
                                     1.dp,
@@ -371,12 +386,12 @@ fun AwardsScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(44.dp)
-                                            .clip(CircleShape)
+                                            .clip(RoundedCornerShape(12.dp))
                                             .background(
                                                 if (badge.isUnlocked) {
                                                     MaterialTheme.colorScheme.secondary
                                                 } else {
-                                                    MaterialTheme.colorScheme.surfaceContainer
+                                                    MaterialTheme.colorScheme.surfaceContainerHigh
                                                 }
                                             ),
                                         contentAlignment = Alignment.Center
@@ -387,13 +402,13 @@ fun AwardsScreen(
                                             tint = if (badge.isUnlocked) {
                                                 MaterialTheme.colorScheme.onSecondary
                                             } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                                MaterialTheme.colorScheme.onSurfaceVariant
                                             }
                                         )
                                     }
                                     Text(
                                         text = badge.titleArabic,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
@@ -418,8 +433,8 @@ fun AwardsScreen(
 @Composable
 private fun StatTile(label: String, value: String, modifier: Modifier = Modifier) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
     ) {
@@ -430,7 +445,7 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
         ) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary
             )
             Text(

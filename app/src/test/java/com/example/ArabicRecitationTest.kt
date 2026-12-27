@@ -225,6 +225,68 @@ class ArabicRecitationTest {
     }
 
     @Test
+    fun normalizer_catchesConfusableConsonantsAndVowelMaddErrors() {
+        // Distinct consonants must NOT silently match
+        assertFalse(ArabicNormalizer.wordsMatch("السراط", ArabicNormalizer.normalizeCandidates("ٱلصِّرَٰطَ"), strictnessLevel = 0))
+        assertFalse(ArabicNormalizer.wordsMatch("علق", ArabicNormalizer.normalizeCandidates("خَلَقَ"), strictnessLevel = 0))
+        assertFalse(ArabicNormalizer.wordsMatch("الضالين", ArabicNormalizer.normalizeCandidates("الظَّالِمِينَ"), strictnessLevel = 0))
+        assertFalse(ArabicNormalizer.wordsMatch("ذل", ArabicNormalizer.normalizeCandidates("زَلَّ"), strictnessLevel = 0))
+        assertFalse(ArabicNormalizer.wordsMatch("ثواب", ArabicNormalizer.normalizeCandidates("سواب"), strictnessLevel = 0))
+        // Short-word vowel/madd errors must NOT silently match (previously slipped through skeleton stripping)
+        assertFalse(ArabicNormalizer.wordsMatch("قال", ArabicNormalizer.normalizeCandidates("قُلْ"), strictnessLevel = 0))
+        assertFalse(ArabicNormalizer.wordsMatch("نار", ArabicNormalizer.normalizeCandidates("نُورٍ"), strictnessLevel = 0))
+    }
+
+    @Test
+    fun matcher_flagsTrailingSubstitutedWordInsteadOfIgnoringIt() {
+        val ayah = buildAyah(1, listOf("قُلْ", "هُوَ", "اللَّهُ", "أَحَدٌ"), surahNumber = 112)
+        val result = RecitationMatcher.alignFromAnchor(
+            ayahs = listOf(ayah),
+            anchorCursor = WordCursor(0, 0),
+            spokenTokens = listOf("قل", "هو", "الله", "واحد"),
+            recordMistakes = true,
+            strictnessLevel = 0
+        )
+        assertFalse(result.ayahs[0].isCompleted)
+        assertEquals(WordState.MISSED, result.ayahs[0].words[3].state)
+        assertEquals(1, result.detectedMistakes.size)
+        assertEquals("واحد", result.detectedMistakes[0].spokenWord)
+        assertEquals("أَحَدٌ", result.detectedMistakes[0].expectedWord)
+    }
+
+    @Test
+    fun matcher_pairsMidVerseSubstitutionWithActualSpokenWord() {
+        val ayah = buildAyah(1, listOf("الْحَمْدُ", "لِلَّهِ", "رَبِّ", "الْعَالَمِينَ"), surahNumber = 1)
+        val result = RecitationMatcher.alignFromAnchor(
+            ayahs = listOf(ayah),
+            anchorCursor = WordCursor(0, 0),
+            spokenTokens = listOf("الحمد", "الله", "رب", "العالمين"),
+            recordMistakes = true,
+            strictnessLevel = 0
+        )
+        assertEquals(WordState.MISSED, result.ayahs[0].words[1].state)
+        assertEquals(1, result.detectedMistakes.size)
+        assertEquals("الله", result.detectedMistakes[0].spokenWord)
+        assertEquals("لِلَّهِ", result.detectedMistakes[0].expectedWord)
+    }
+
+    @Test
+    fun matcher_respectsTopAcousticHypothesisInStrictMode() {
+        val ayah = buildAyah(1, listOf("قُلْ", "هُوَ", "اللَّهُ", "أَحَدٌ"), surahNumber = 112)
+        val best = RecitationMatcher.pickBestTranscript(
+            ayahs = listOf(ayah),
+            anchorCursor = WordCursor(0, 0),
+            candidates = listOf(
+                "قل هو الله واحد",
+                "قل هو الله صمد",
+                "قل هو الله أحد"
+            ),
+            strictnessLevel = 2
+        )
+        assertEquals("قل هو الله واحد", best)
+    }
+
+    @Test
     fun gamification_unlocksBadgesAndLevelsFromRealStats() {
         val progress = UserProgressData(
             dailyAyahsRead = 5,
