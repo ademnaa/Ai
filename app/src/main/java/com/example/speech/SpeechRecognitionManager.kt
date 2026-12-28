@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -34,7 +35,8 @@ sealed interface SpeechEvent {
     data class Error(
         val errorCode: Int,
         val isFatal: Boolean,
-        val isNetworkError: Boolean = false
+        val isNetworkError: Boolean = false,
+        val isOfflineModelMissing: Boolean = false
     ) : SpeechEvent
     data class NetworkAvailabilityChanged(val isConnected: Boolean) : SpeechEvent
 }
@@ -49,12 +51,16 @@ sealed interface SpeechEvent {
  */
 class SpeechRecognitionManager(
     context: Context,
-    private val onEvent: (SpeechEvent) -> Unit
+    private val onEvent: (SpeechEvent) -> Unit,
+    /** Upcoming Quran phrases used to bias the recognizer (Android 13+). Empty = no bias. */
+    private val biasingPhrases: () -> List<String> = { emptyList() }
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val connectivityManager = appContext.getSystemService(ConnectivityManager::class.java)
     private var recognizer: SpeechRecognizer? = null
+    private var recognizerIsOnDevice = false
+    private var onDeviceUnusable = false
     private var shouldKeepListening = false
     private var consecutiveErrors = 0
     private var sensitivityLevel = 1
@@ -132,6 +138,7 @@ class SpeechRecognitionManager(
 
     fun startListening(useOffline: Boolean = !isNetworkConnected()) {
         mainHandler.post {
+            onDeviceUnusable = false // the user may have installed the Arabic pack since last time
             shouldKeepListening = captureMode == VoiceCaptureMode.AUTO_CONTINUOUS
             consecutiveErrors = 0
             activeUseOffline = useOffline
@@ -161,9 +168,21 @@ class SpeechRecognitionManager(
         }
     }
 
+    private fun wantsOnDevice(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            (activeUseOffline || !isNetworkConnected()) &&
+            !onDeviceUnusable &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+
     private fun recreateRecognizer() {
         runCatching { recognizer?.destroy() }
-        recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
+        val onDevice = wantsOnDevice()
+        recognizerIsOnDevice = onDevice
+        recognizer = if (onDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(appContext)
+        }.apply {
             setRecognitionListener(listener)
         }
     }
@@ -175,7 +194,7 @@ class SpeechRecognitionManager(
             return
         }
 
-        if (recognizer == null) {
+        if (recognizer == null || recognizerIsOnDevice != wantsOnDevice()) {
             recreateRecognizer()
         }
 
@@ -200,6 +219,13 @@ class SpeechRecognitionManager(
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, minLength)
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val phrases = biasingPhrases()
+            if (phrases.isNotEmpty()) {
+                intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(phrases))
+            }
+        }
+
         lastSpeechEndMs = 0L
         runCatching {
             recognizer?.startListening(intent)
@@ -209,6 +235,17 @@ class SpeechRecognitionManager(
                 shouldKeepListening = false
                 onEvent(SpeechEvent.Error(SpeechRecognizer.ERROR_CLIENT, isFatal = true))
             }
+        }
+    }
+
+    private fun requestArabicModelDownload() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        runCatching {
+            recognizer?.triggerModelDownload(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SA")
+            )
         }
     }
 
@@ -225,26 +262,42 @@ class SpeechRecognitionManager(
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             consecutiveErrors = 0
-            onEvent(SpeechEvent.Ready(isOffline = activeUseOffline || !isNetworkConnected()))
+            this@SpeechRecognitionManager.onEvent(SpeechEvent.Ready(isOffline = activeUseOffline || !isNetworkConnected()))
         }
 
         override fun onBeginningOfSpeech() {
-            onEvent(SpeechEvent.BeginningOfSpeech)
+            this@SpeechRecognitionManager.onEvent(SpeechEvent.BeginningOfSpeech)
         }
 
         override fun onRmsChanged(rmsdB: Float) {
             val normalized = min(1f, max(0f, (rmsdB + 2f) / 11f))
-            onEvent(SpeechEvent.RmsChanged(normalized))
+            this@SpeechRecognitionManager.onEvent(SpeechEvent.RmsChanged(normalized))
         }
 
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
         override fun onEndOfSpeech() {
             lastSpeechEndMs = System.currentTimeMillis()
-            onEvent(SpeechEvent.EndOfSpeech)
+            this@SpeechRecognitionManager.onEvent(SpeechEvent.EndOfSpeech)
         }
 
         override fun onError(error: Int) {
+            // 12 = language not supported, 13 = language unavailable (constants added in API 31)
+            if (error == 12 || error == 13) {
+                val retry = recognizerIsOnDevice && shouldKeepListening
+                if (retry) {
+                    onDeviceUnusable = true
+                    requestArabicModelDownload()
+                } else {
+                    shouldKeepListening = false
+                }
+                this@SpeechRecognitionManager.onEvent(
+                    SpeechEvent.Error(error, isFatal = !retry, isOfflineModelMissing = true)
+                )
+                if (retry) scheduleRestart(280L)
+                return
+            }
+
             val isSoftTimeout = error == SpeechRecognizer.ERROR_NO_MATCH ||
                 error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
 
@@ -257,14 +310,14 @@ class SpeechRecognitionManager(
             // Seamless fallback: never kill the session on network drops — switch to offline instead!
             if (isNetwork && shouldKeepListening) {
                 activeUseOffline = true
-                onEvent(SpeechEvent.Error(error, isFatal = false, isNetworkError = true))
+                this@SpeechRecognitionManager.onEvent(SpeechEvent.Error(error, isFatal = false, isNetworkError = true))
                 scheduleRestart(240L)
                 return
             }
 
             if (captureMode == VoiceCaptureMode.PUSH_TO_TALK) {
                 shouldKeepListening = false
-                onEvent(SpeechEvent.Error(error, isFatal = true, isNetworkError = isNetwork))
+                this@SpeechRecognitionManager.onEvent(SpeechEvent.Error(error, isFatal = true, isNetworkError = isNetwork))
                 return
             }
 
@@ -290,7 +343,7 @@ class SpeechRecognitionManager(
                 shouldKeepListening = false
             }
 
-            onEvent(
+            this@SpeechRecognitionManager.onEvent(
                 SpeechEvent.Error(
                     errorCode = error,
                     isFatal = isFatal || !shouldKeepListening,
@@ -315,7 +368,7 @@ class SpeechRecognitionManager(
 
             if (list.isNotEmpty()) {
                 consecutiveErrors = 0
-                onEvent(
+                this@SpeechRecognitionManager.onEvent(
                     SpeechEvent.FinalAlternatives(
                         candidates = list,
                         confidenceScores = scores,
@@ -337,7 +390,7 @@ class SpeechRecognitionManager(
                 .orEmpty()
 
             if (list.isNotEmpty()) {
-                onEvent(
+                this@SpeechRecognitionManager.onEvent(
                     SpeechEvent.PartialAlternatives(
                         candidates = list,
                         isOffline = activeUseOffline || !isNetworkConnected(),

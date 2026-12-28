@@ -68,6 +68,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.runtime.mutableIntStateOf
+import com.example.data.model.RecitationMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -119,6 +124,7 @@ fun RecitationScreen(
     var showMicRationale by remember { mutableStateOf(false) }
     var showReviewReferences by remember { mutableStateOf(false) }
     var openDuaKhatmFlag by remember { mutableStateOf(false) }
+    var voiceOverlayHeightPx by remember { mutableIntStateOf(0) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -260,7 +266,11 @@ fun RecitationScreen(
                     onStop = viewModel::stopAudio
                 )
 
-                Box(modifier = Modifier.weight(1f)) {
+                // The verses' viewport ends where the voice overlay begins, whatever its current height
+                val overlayHeight = if (state.activeTab == AppTab.RECITATION && !isRealMushafActive) {
+                    with(LocalDensity.current) { voiceOverlayHeightPx.toDp() }
+                } else 0.dp
+                Box(modifier = Modifier.weight(1f).padding(bottom = overlayHeight)) {
                 when (state.activeTab) {
                     AppTab.RECITATION -> {
                         if (state.progress.viewMode == RecitationViewMode.REAL_MUSHAF) {
@@ -349,7 +359,7 @@ fun RecitationScreen(
                                                 start = 6.dp,
                                                 end = 6.dp,
                                                 top = 4.dp,
-                                                bottom = 232.dp
+                                                bottom = 8.dp
                                             ),
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
@@ -394,7 +404,7 @@ fun RecitationScreen(
                                                 start = 16.dp,
                                                 end = 16.dp,
                                                 top = 6.dp,
-                                                bottom = 232.dp
+                                                bottom = 8.dp
                                             ),
                                             verticalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
@@ -592,7 +602,23 @@ fun RecitationScreen(
                         .align(Alignment.BottomCenter)
                         .widthIn(max = 640.dp)
                         .fillMaxWidth()
+                        .onSizeChanged { voiceOverlayHeightPx = it.height }
                 ) {
+                    if (state.mode == RecitationMode.MEMORIZATION) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                        ) {
+                            FilledTonalButton(
+                                onClick = { viewModel.peekHint(wholeAyah = false) },
+                                modifier = Modifier.testTag("peek_word_button")
+                            ) { Text("كشف كلمة") }
+                            FilledTonalButton(
+                                onClick = { viewModel.peekHint(wholeAyah = true) },
+                                modifier = Modifier.testTag("peek_ayah_button")
+                            ) { Text("كشف الآية") }
+                        }
+                    }
                     VoiceStatusAndSuggestionsBar(
                         pipelineState = state.voicePipelineState,
                         captureMode = captureMode,
@@ -761,6 +787,7 @@ fun RecitationScreen(
             onRecordPrompt = viewModel::recordCalibrationPrompt,
             onStopListeningPrompt = viewModel::stopListeningCalibrationPrompt,
             onNextPrompt = viewModel::nextCalibrationPrompt,
+            onConfirmReading = viewModel::confirmCalibrationReading,
             onSkipPrompt = viewModel::skipCalibrationPrompt,
             onFinishEarly = viewModel::finishCalibrationSession,
             onResetProfile = viewModel::resetVoiceProfile,

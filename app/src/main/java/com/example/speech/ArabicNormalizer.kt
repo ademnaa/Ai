@@ -147,7 +147,8 @@ object ArabicNormalizer {
 
         // Uthmani waw/ya carrying dagger alef (الصلوة -> الصلاه, أتىٰك -> اتاك, تصلىٰ -> تصلي/تصلا)
         if (input.contains("و$DAGGER_ALEF") || input.contains("و$MADDAH_ABOVE$DAGGER_ALEF")) {
-            candidates.add(stripped.replace("وه", "اه").replace("و", "ا"))
+            // Only the waw that actually carries the dagger alef, never every waw in the word
+            candidates.add(normalize(input.replace("و$MADDAH_ABOVE$DAGGER_ALEF", "ا").replace("و$DAGGER_ALEF", "ا")))
         }
         if (input.contains("ى$DAGGER_ALEF") || input.contains("ي$DAGGER_ALEF")) {
             val replaced = input.replace(TATWEEL.toString(), "")
@@ -159,8 +160,13 @@ object ArabicNormalizer {
             candidates.add(normReplaced.replace(Regex("ا$"), "ي"))
         }
         // Final alef maqsura spoken as alef or ya
-        if (stripped.endsWith('ي') && stripped.length >= 3) {
+        // (only a written ى, never a real ya such as «في»)
+        if (input.contains('\u0649') && stripped.endsWith('ي') && stripped.length >= 3) {
             candidates.add(stripped.dropLast(1) + 'ا')
+        }
+        // Uthmani single-lam spelling: ٱلَّيْلِ is transcribed by ASR as «الليل»
+        if (stripped.contains("اليل")) {
+            candidates.add(stripped.replace("اليل", "الليل"))
         }
         // Silent terminal alef in plural verbs (آمنوا -> امنو)
         if (stripped.length >= 4 && stripped.endsWith("وا")) {
@@ -275,40 +281,34 @@ object ArabicNormalizer {
                 continue
             }
 
-            val allowed = when (strictnessLevel) {
-                2 -> when {
-                    maxLen <= 5 -> 0
-                    else -> 1
-                }
-                0 -> when {
-                    maxLen <= 4 -> 0
-                    else -> 1
-                }
-                else -> when {
-                    maxLen <= 4 -> 0
-                    maxLen <= 6 -> 1
-                    else -> 1
-                }
+            // Strict mode accepts no edit at all. Flexible mode tolerates one inner slip on long
+            // words, but never at the start or ending (يعلمون/تعلمون، المؤمنون/المؤمنين).
+            if (strictnessLevel != 2 && maxLen > 4 && dist == 1 &&
+                spokenNoHamza.first() == candNoHamza.first() &&
+                spokenNoHamza.takeLast(2) == candNoHamza.takeLast(2)
+            ) {
+                return true
             }
-            if (dist <= allowed) return true
         }
         return false
+    }
+
+    /** True when the two words differ only by letters a text recognizer often swaps (ت/ط، ص/س …). */
+    fun differsOnlyByConfusableLetters(spoken: String, targetCandidates: List<String>): Boolean {
+        val s = foldOrthographicOnly(spoken)
+        return targetCandidates.any { hasConfusableSwap(s, foldOrthographicOnly(it)) }
     }
 
     private fun hasConfusableSwap(a: String, b: String): Boolean {
         if (a.length != b.length || a.isEmpty()) return false
         var diffs = 0
-        var pairFound = false
         for (i in a.indices) {
             if (a[i] != b[i]) {
                 diffs++
-                if (CONFUSABLE_PAIRS.containsKey(setOf(a[i], b[i]))) {
-                    pairFound = true
-                }
-                if (diffs > 2) return false
+                if (!CONFUSABLE_PAIRS.containsKey(setOf(a[i], b[i])) || diffs > 2) return false
             }
         }
-        return diffs in 1..2 && pairFound
+        return diffs in 1..2
     }
 
     /**

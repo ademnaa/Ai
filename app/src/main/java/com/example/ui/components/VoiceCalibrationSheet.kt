@@ -72,6 +72,7 @@ fun VoiceCalibrationSheet(
     onRecordPrompt: () -> Unit,
     onStopListeningPrompt: () -> Unit,
     onNextPrompt: () -> Unit,
+    onConfirmReading: () -> Unit,
     onSkipPrompt: () -> Unit,
     onFinishEarly: () -> Unit,
     onResetProfile: () -> Unit,
@@ -277,6 +278,14 @@ fun VoiceCalibrationSheet(
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.secondary
                                 )
+                            }
+                            if (!res.matched && res.detectedConfusionKey != null) {
+                                TextButton(
+                                    onClick = onConfirmReading,
+                                    modifier = Modifier.testTag("calibration_confirm_reading_button")
+                                ) {
+                                    Text("قراءتي كانت صحيحة — تعلّم هذا من صوتي")
+                                }
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

@@ -412,7 +412,8 @@ fun WordHintDialog(
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                     )
                 }
-                if (onReportCorrectReading != null && target.word.state == com.example.data.model.WordState.MISSED) {
+                if (onReportCorrectReading != null && (target.word.state == com.example.data.model.WordState.MISSED ||
+                    target.word.state == com.example.data.model.WordState.HINTED)) {
                     TextButton(
                         onClick = onReportCorrectReading,
                         modifier = Modifier.testTag("hint_report_correct_button")

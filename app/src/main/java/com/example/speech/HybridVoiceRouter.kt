@@ -41,6 +41,7 @@ class HybridVoiceRouter(
     private var hasDownloadedModelPack: Boolean = false
     private var isCustomCloudAsrConfigured: Boolean = false
     private var lastConfidencePercent: Int = 0
+    private var sawDisconnect = false
 
     fun setRoutePreference(preference: EngineRoutePreference, isConnected: Boolean, nowMs: Long): ActiveEngineRoute? {
         _routePreference.value = preference
@@ -135,6 +136,18 @@ class HybridVoiceRouter(
             return switchTo(ActiveEngineRoute.ONLINE, "وضع أونلاين يدوي", nowMs)
         }
 
+        if (!health.isConnected) {
+            sawDisconnect = true
+        } else if (sawDisconnect && health.lastLatencyMs == 0L) {
+            // A network event (not a latency sample) reports the connection is back: old
+            // latency/failure history must not pin the session offline
+            sawDisconnect = false
+            resetMetrics()
+            if (_routePreference.value == EngineRoutePreference.AUTO) {
+                return switchTo(ActiveEngineRoute.ONLINE, "عاد الاتصال — ترقية تلقائية للأونلاين", nowMs, bypassCooldown = true)
+            }
+        }
+
         val current = _activeRoute.value
         val shouldDropOffline = !health.isConnected ||
             health.consecutiveFailures >= maxConsecutiveFailures ||
@@ -182,6 +195,15 @@ class HybridVoiceRouter(
         lastSwitchAtMs = nowMs
         publishActiveState()
         return target
+    }
+
+    /** After a slow/failed spell with the network still up, try online again every [retryAfterMs]. */
+    fun maybeRetryOnline(isConnected: Boolean, nowMs: Long, retryAfterMs: Long = 45_000L): ActiveEngineRoute? {
+        if (_routePreference.value != EngineRoutePreference.AUTO || !isConnected ||
+            _activeRoute.value != ActiveEngineRoute.OFFLINE || nowMs - lastSwitchAtMs < retryAfterMs
+        ) return null
+        resetMetrics()
+        return switchTo(ActiveEngineRoute.ONLINE, "إعادة تجربة المسار الأونلاين", nowMs)
     }
 
     fun markDownloadingPack(labelArabic: String, progress: Float) {

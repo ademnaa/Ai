@@ -1,5 +1,8 @@
 package com.example.ui
 
+import org.json.JSONObject
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import android.app.Application
 import android.speech.SpeechRecognizer
 import androidx.lifecycle.AndroidViewModel
@@ -47,6 +50,7 @@ import com.example.speech.CalibrationPrompt
 import com.example.speech.CalibrationSessionState
 import com.example.speech.CalibrationTrialResult
 import com.example.speech.CommandCandidate
+import com.example.speech.ArabicNormalizer
 import com.example.speech.ConstrainedQuranDecoder
 import com.example.speech.CustomQuranAsrHttpClient
 import com.example.speech.EngineRoutePreference
@@ -170,6 +174,10 @@ data class RecitationUiState(
     val unresolvedMistakeCount: Int get() = mistakes.count { !it.resolved }
 }
 
+private val BACKUP_FILES = listOf(
+    "study_library.json", "recitation_mistakes.json", "voice_profile.json", "hard_negative_bank.json"
+)
+
 class RecitationViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = QuranRepository(application)
@@ -202,9 +210,34 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
     private var calibrationPeakRms: Float = 0f
     private var noiseFloorJob: Job? = null
 
-    private val speechManager = SpeechRecognitionManager(application) { event ->
-        handleSpeechEvent(event)
+    private val speechManager = SpeechRecognitionManager(
+        context = application,
+        onEvent = { event -> handleSpeechEvent(event) },
+        biasingPhrases = { upcomingPhrases() }
+    )
+
+    /** Heard text for words shown amber, keyed "surah:ayah:wordIndex". */
+    private val uncertainHeard = mutableMapOf<String, String>()
+
+    /**
+     * Next few verses from the cursor. Only in flexible memorization: biasing in strict mode would
+     * push the recognizer to "hear" the correct word when the reciter said something else.
+     */
+    private fun upcomingPhrases(): List<String> {
+        val state = _uiState.value
+        if (state.showVoiceCalibration || state.precisionMode != RecitationPrecisionMode.FLEXIBLE_MEMORIZATION) {
+            return emptyList()
+        }
+        return state.ayahs.drop(state.activeAyahIndex).take(4).map { ayah ->
+            ayah.words.joinToString(" ") { ArabicNormalizer.normalize(it.text) }
+        }
     }
+
+    private fun acceptedPairs(): Set<Pair<String, String>> =
+        _uiState.value.hardNegatives
+            .filter { it.consentGiven && it.heardWord.isNotBlank() && ' ' !in it.heardWord.trim() }
+            .map { ArabicNormalizer.normalize(it.expectedWord) to ArabicNormalizer.normalize(it.heardWord) }
+            .toSet()
 
     private fun checkLocalModelPackPresent(): Boolean {
         val modelDir = File(getApplication<Application>().filesDir, "offline_models")
@@ -1124,6 +1157,18 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(hintTarget = null) }
     }
 
+    /** Reveals the next hidden word (or the rest of the ayah) without opening a sheet or stopping the mic. */
+    fun peekHint(wholeAyah: Boolean) {
+        val state = _uiState.value
+        val ayah = state.ayahs.getOrNull(state.activeAyahIndex) ?: return
+        val hidden = ayah.words.indices.filter {
+            it >= state.activeWordIndex &&
+                (ayah.words[it].state == WordState.PENDING || ayah.words[it].state == WordState.CURRENT)
+        }
+        val reveal = if (wholeAyah) hidden else hidden.take(1)
+        reveal.forEach { updateSingleWord(state.activeAyahIndex, it, WordState.HINTED, advanceIfCurrent = false) }
+    }
+
     fun skipAndMarkWordMatched() {
         val target = _uiState.value.hintTarget ?: return
         updateSingleWord(target.ayahIndex, target.wordIndex, WordState.MATCHED, advanceIfCurrent = true)
@@ -1322,15 +1367,45 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
     fun exportBackupJson(onReady: (String) -> Unit) {
         viewModelScope.launch {
-            val json = preferences.exportBackupJson()
-            onReady(json)
+            val root = JSONObject(preferences.exportBackupJson())
+            // Notes, folders, mistakes and the voice profile live in separate files
+            val files = JSONObject()
+            withContext(Dispatchers.IO) {
+                BACKUP_FILES.forEach { name ->
+                    val file = File(getApplication<Application>().filesDir, name)
+                    if (file.exists()) files.put(name, file.readText())
+                }
+            }
+            onReady(root.put("files", files).toString(2))
         }
     }
 
     fun importBackupJson(json: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
             val result = preferences.importBackupJson(json)
+            if (result.isSuccess) restoreBackupFiles(json)
             onResult(result.isSuccess)
+        }
+    }
+
+    /** Restores the separate data files. Backups made before this have none and leave them untouched. */
+    private suspend fun restoreBackupFiles(json: String) {
+        val files = runCatching { JSONObject(json).optJSONObject("files") }.getOrNull() ?: return
+        withContext(Dispatchers.IO) {
+            BACKUP_FILES.forEach { name ->
+                val content = files.optString(name)
+                if (content.isNotBlank()) {
+                    runCatching { File(getApplication<Application>().filesDir, name).writeText(content) }
+                }
+            }
+        }
+        val library = studyStore.load(preferences.progressFlow.first().bookmarkedPages)
+        val mistakes = mistakeStore.loadMistakes()
+        val profile = voiceProfileStore.loadProfile()
+        val hardNegatives = voiceProfileStore.loadHardNegatives()
+        voicePipeline.applyVoiceProfile(profile)
+        _uiState.update {
+            it.copy(studyLibrary = library, mistakes = mistakes, voiceProfile = profile, hardNegatives = hardNegatives)
         }
     }
 
@@ -1576,6 +1651,10 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         when (event) {
             is SpeechEvent.Ready -> {
                 snapshotAnchorFromCurrentState()
+                // Takes effect on the next recognizer restart, so the current utterance is kept
+                hybridRouter.maybeRetryOnline(speechManager.isNetworkConnected(), nowMs)?.let {
+                    speechManager.setActiveRouteOffline(false)
+                }
                 voicePipeline.setOfflineMode(event.isOffline)
                 voicePipeline.onListeningStarted()
                 _uiState.update {
@@ -1624,6 +1703,10 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             is SpeechEvent.PartialAlternatives -> {
+                if (isFollowingVerse(event.candidates)) {
+                    processCandidates(event.candidates, emptyList(), isFinal = false)
+                    return
+                }
                 val isCmdOnly = _uiState.value.progress.viewMode == RecitationViewMode.REAL_MUSHAF
                 val decision = voicePipeline.processUtterance(
                     RawSpeechUtterance(
@@ -1668,7 +1751,9 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
                 val isCmdOnly = _uiState.value.progress.viewMode == RecitationViewMode.REAL_MUSHAF
-                val decision = voicePipeline.processUtterance(
+                val decision = if (isFollowingVerse(event.candidates)) {
+                    VoiceDecision.RouteToRecitation(event.candidates, isInterim = false)
+                } else voicePipeline.processUtterance(
                     RawSpeechUtterance(
                         alternatives = event.candidates,
                         confidenceScores = event.confidenceScores,
@@ -1706,6 +1791,16 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
 
             is SpeechEvent.Error -> {
                 val app = getApplication<Application>()
+                if (event.isOfflineModelMissing) {
+                    _uiState.update {
+                        it.copy(
+                            isListening = !event.isFatal,
+                            statusMessage = "التعرّف العربي دون إنترنت غير مثبّت — نزّل «العربية» من إعدادات الإدخال الصوتي في جوالك",
+                            isErrorStatus = true
+                        )
+                    }
+                    return
+                }
                 if (event.isNetworkError && !event.isFatal && _uiState.value.isListening) {
                     val switched = hybridRouter.onNetworkFailure(
                         isConnected = speechManager.isNetworkConnected(),
@@ -1716,7 +1811,7 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                     speechManager.setActiveRouteOffline(useOffline)
                     _uiState.update {
                         it.copy(
-                            activeEngineRoute = ActiveEngineRoute.OFFLINE,
+                            activeEngineRoute = hybridRouter.activeRoute.value,
                             isListening = true,
                             statusMessage = "ضعف في الاتصال — متابعة تلقائية بالأوفلاين",
                             isErrorStatus = false
@@ -1746,6 +1841,13 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
         }
+    }
+
+    private fun isFollowingVerse(candidates: List<String>): Boolean {
+        val state = _uiState.value
+        if (state.progress.viewMode == RecitationViewMode.REAL_MUSHAF) return false
+        val base = utteranceBaseAyahs ?: state.ayahs
+        return RecitationMatcher.looksLikeRecitation(base, utteranceAnchorCursor, candidates)
     }
 
     private fun processCandidates(
@@ -1785,7 +1887,8 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             route = activeRoute,
             precisionMode = precisionMode,
             scope = scope,
-            voiceProfile = state.voiceProfile
+            voiceProfile = state.voiceProfile,
+            acceptedPairs = acceptedPairs()
         )
         if (hypothesis.tokens.isEmpty()) return
 
@@ -1796,8 +1899,14 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             spokenTokens = hypothesis.tokens,
             recordMistakes = isFinal,
             strictnessLevel = precisionMode.strictnessLevel,
-            lookaheadOverride = precisionMode.slidingWindowSize
+            lookaheadOverride = precisionMode.slidingWindowSize,
+            acceptedPairs = acceptedPairs()
         )
+        result.uncertainWords.forEach { u ->
+            result.ayahs.getOrNull(u.ayahIndex)?.let { a ->
+                uncertainHeard["${a.surahNumber}:${a.number}:${u.wordIndex}"] = u.spokenWord
+            }
+        }
 
         val effectiveConfidence = if (result.alignmentConfidence > 0f) {
             ((result.alignmentConfidence * 0.6f) + (hypothesis.confidence * 0.4f)).coerceIn(0f, 1f)
@@ -1995,7 +2104,15 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        mutableAyahs.getOrNull(ayahIndex)?.let { edited ->
+            if (!edited.isCompleted && edited.words.all { it.state == WordState.MATCHED }) {
+                mutableAyahs[ayahIndex] = edited.copy(isCompleted = true)
+                completedNow = true
+            }
+        }
         val finalAyahs = mutableAyahs.map { it.copy(words = it.words.toList()) }
+        utteranceBaseAyahs = finalAyahs
+        utteranceAnchorCursor = WordCursor(nextAyah, nextWord)
         val allDone = finalAyahs.isNotEmpty() && finalAyahs.all { it.isCompleted }
 
         _uiState.update {
@@ -2302,6 +2419,20 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    /** User states the calibration reading was right: remember what the recognizer hears for those words. */
+    fun confirmCalibrationReading() {
+        val trial = (_uiState.value.calibrationState as? CalibrationSessionState.TrialFeedback)?.result ?: return
+        val expected = ArabicNormalizer.tokenizeTranscript(trial.expectedText)
+        val heard = ArabicNormalizer.tokenizeTranscript(trial.heardText)
+        val surah = _uiState.value.currentSurah
+        if (expected.size == heard.size) {
+            expected.zip(heard)
+                .filter { (e, h) -> ArabicNormalizer.differsOnlyByConfusableLetters(h, listOf(e)) }
+                .forEach { (e, h) -> saveHardNegativeSample(surah.number, surah.nameArabic, 0, e, h) }
+        }
+        nextCalibrationPrompt()
+    }
+
     fun reportMistakeAsCorrectReading(mistake: RecitationMistake) {
         saveHardNegativeSample(
             surahNumber = mistake.surahNumber,
@@ -2321,7 +2452,7 @@ class RecitationViewModel(application: Application) : AndroidViewModel(applicati
             surahName = state.currentSurah.nameArabic,
             ayahNumber = ayah.number,
             expectedWord = target.word.text,
-            heardWord = state.liveTranscript.take(40)
+            heardWord = uncertainHeard["${ayah.surahNumber}:${ayah.number}:${target.wordIndex}"].orEmpty()
         )
         skipAndMarkWordMatched()
     }

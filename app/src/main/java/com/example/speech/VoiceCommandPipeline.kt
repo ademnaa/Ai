@@ -121,7 +121,15 @@ class VoiceCommandPipeline(
             }
         }
 
-        // Gate background noise bursts on final commitment
+        // Short debounce before committing final command action
+        val isCommandLike = isCommandModeOnly || ArabicCommandLexicon.looksLikeExplicitCommand(topText)
+        if (!isCommandLike) {
+            // Genuine Quranic verse recitation -> hand off directly to strict RecitationMatcher
+            _pipelineState.value = VoicePipelineState.Listening(isSpeechDetected = false, isOffline = isOffline)
+            return VoiceDecision.RouteToRecitation(cleanAlts, isInterim = false)
+        }
+
+        // Gate noise for commands only: a recognized verse must never be dropped by the RMS gate
         if (!noiseGate.hasValidSpeechBurst(utterance.timestampMs)) {
             retryAttempts++
             _pipelineState.value = VoicePipelineState.Retrying(
@@ -129,14 +137,6 @@ class VoiceCommandPipeline(
                 attempt = retryAttempts
             )
             return VoiceDecision.Ignore(IgnoreReason.BACKGROUND_NOISE)
-        }
-
-        // Short debounce before committing final command action
-        val isCommandLike = isCommandModeOnly || ArabicCommandLexicon.looksLikeExplicitCommand(topText)
-        if (!isCommandLike) {
-            // Genuine Quranic verse recitation -> hand off directly to strict RecitationMatcher
-            _pipelineState.value = VoicePipelineState.Listening(isSpeechDetected = false, isOffline = isOffline)
-            return VoiceDecision.RouteToRecitation(cleanAlts, isInterim = false)
         }
 
         if (!noiseGate.canCommitNow(utterance.timestampMs)) {

@@ -69,7 +69,8 @@ object ConstrainedQuranDecoder {
         route: ActiveEngineRoute,
         precisionMode: RecitationPrecisionMode,
         scope: ConstrainedDecodingScope,
-        voiceProfile: VoiceProfile? = null
+        voiceProfile: VoiceProfile? = null,
+        acceptedPairs: Set<Pair<String, String>> = emptySet()
     ): DecodedHypothesis {
         val cleanAlts = alternatives.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleanAlts.isEmpty()) {
@@ -114,7 +115,8 @@ object ConstrainedQuranDecoder {
                 spokenTokens = filteredTokens,
                 recordMistakes = false,
                 strictnessLevel = strictness,
-                lookaheadOverride = precisionMode.slidingWindowSize
+                lookaheadOverride = precisionMode.slidingWindowSize,
+                acceptedPairs = acceptedPairs
             )
 
             // Conservative user-profile rescoring bonus (returns 0f in STRICT_TAJWEED mode!)
