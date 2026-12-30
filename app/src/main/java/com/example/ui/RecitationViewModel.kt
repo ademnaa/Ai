@@ -50,7 +50,6 @@ import com.example.speech.CalibrationPrompt
 import com.example.speech.CalibrationSessionState
 import com.example.speech.CalibrationTrialResult
 import com.example.speech.CommandCandidate
-import com.example.speech.ArabicNormalizer
 import com.example.speech.ConstrainedQuranDecoder
 import com.example.speech.CustomQuranAsrHttpClient
 import com.example.speech.EngineRoutePreference
